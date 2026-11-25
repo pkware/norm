@@ -1,9 +1,9 @@
 package norm.generator
 
-import norm.generator.libpgquery.CallStatement
 import java.sql.Connection
 import java.sql.DatabaseMetaData
 import java.sql.ResultSetMetaData
+import java.sql.SQLException
 
 /**
  * Analyzes PostgreSQL schemas and queries using JDBC metadata APIs.
@@ -23,6 +23,7 @@ public class JdbcAnalyzer(private val connection: Connection) {
 
   private val catalogLoader = PgCatalogLoader(connection)
   private val parameterNullabilityProbe = ParameterNullabilityProbe(connection)
+  private val parseTreeCapture = ParseTreeCapture(connection)
   private val reservedWords: Set<String> by lazy { readReservedWords(connection) }
 
   /**
@@ -65,15 +66,15 @@ public class JdbcAnalyzer(private val connection: Connection) {
   public fun analyzeQuery(parsedQuery: ParsedQuery, catalog: Catalog): Query {
     val jdbcSql = parsedQuery.sql
     val parsedSql = ParsedSql(jdbcSql)
-    val callStatement = parsedSql.tree?.statements?.firstOrNull()?.call
+    val isCall = parsedSql.tree?.statements?.firstOrNull()?.call != null
 
     val resultColumns: List<Column>
     val parameters: List<Parameter>
 
-    if (callStatement != null) {
+    if (isCall) {
       // CALL statements don't return result sets and may not support getMetaData()
       resultColumns = emptyList()
-      parameters = analyzeCallParameters(callStatement, jdbcSql, catalog)
+      parameters = analyzeCallParameters(parsedSql, parsedQuery.name, catalog)
     } else {
       connection.prepareStatement(jdbcSql).use { ps ->
         // Describing the statement makes PostgreSQL parse it, so one it rejects fails here before the probe runs.
@@ -318,26 +319,66 @@ public class JdbcAnalyzer(private val connection: Connection) {
   }
 
   /**
-   * Analyzes parameters for CALL statements by querying the pg_catalog for procedure argument types.
+   * Analyzes the parameters of a CALL statement from the procedure PostgreSQL resolves for it.
    *
-   * Prefers `pg_proc` lookup for argument names since JDBC `ParameterMetaData` only provides types.
-   * Falls back to preparing the statement directly if the procedure isn't found in `pg_proc` or its name has
-   * a schema part.
+   * A placeholder that is the only one in an argument is named after the argument's declared name. One that is the
+   * whole argument also takes the declared type. Every other placeholder keeps `p<number>` and the type JDBC reports.
+   * Arguments written as literals or defaults add no parameter.
+   *
+   * @throws SQLException if PostgreSQL rejects the statement, for example for an unknown procedure or an
+   *   ambiguous overload.
+   * @throws IllegalStateException if PostgreSQL did not log a readable parse tree for the statement.
    */
-  private fun analyzeCallParameters(callStatement: CallStatement, jdbcSql: String, catalog: Catalog): List<Parameter> {
-    val procName = callStatement.procedureName
-    if (procName != null) {
-      val params = catalogLoader.lookupProcedureParameters(procName)
-      if (params.isNotEmpty()) return params
+  @Throws(SQLException::class, IllegalStateException::class)
+  private fun analyzeCallParameters(parsedSql: ParsedSql, queryName: String, catalog: Catalog): List<Parameter> {
+    if (placeholderPositions(parsedSql).isEmpty()) {
+      // Describing the statement makes PostgreSQL parse it, so a CALL it rejects fails here.
+      connection.prepareStatement(parsedSql.sql).use { it.parameterMetaData }
+      return emptyList()
     }
 
-    return try {
-      connection.prepareStatement(jdbcSql).use { ps ->
-        buildParameters(ps.parameterMetaData, emptyMap(), emptyMap(), catalog)
-      }
-    } catch (_: Exception) {
-      emptyList()
+    val captured = parseTreeCapture.prepare(parsedSql.sql) { buildParameters(it, emptyMap(), emptyMap(), catalog) }
+    val parseTreeDetail = checkNotNull(captured.parseTreeDetail) {
+      "PostgreSQL logged no parse tree for the CALL in query '$queryName'"
     }
+    val callTree = try {
+      readCallTree(parseTreeDetail)
+    } catch (failure: IllegalArgumentException) {
+      throw IllegalStateException("The parse tree PostgreSQL logged for query '$queryName' is unreadable", failure)
+    }
+    val signature = catalogLoader.loadProcedureSignature(callTree.functionOid)
+    val declarations = declarationsOf(callTree.inputArguments, signature.inputs, queryName) +
+      declarationsOf(callTree.outputArguments, signature.outputs, queryName)
+    return captured.value.map { parameter ->
+      declarations[parameter.number]?.let { applyDeclaration(parameter, it) }
+        ?: parameter
+    }
+  }
+
+  private fun declarationsOf(
+    expressions: List<PgNodeValue.Node>,
+    arguments: List<ProcedureArgument>,
+    queryName: String,
+  ): Map<Int, CallArgumentDeclaration> {
+    check(expressions.size == arguments.size) {
+      "The CALL in query '$queryName' passes ${expressions.size} arguments but the procedure declares ${arguments.size}"
+    }
+    return buildMap {
+      for ((expression, argument) in expressions.zip(arguments)) {
+        val number = expression.placeholderNumbers().singleOrNull() ?: continue
+        put(number, CallArgumentDeclaration(argument, isWholeArgument = expression.name == "PARAM"))
+      }
+    }
+  }
+
+  private fun applyDeclaration(parameter: Parameter, declaration: CallArgumentDeclaration): Parameter {
+    val column = checkNotNull(parameter.column)
+    val named = column.copy(name = declaration.argument.name ?: column.name)
+    if (!declaration.isWholeArgument) return parameter.copy(column = named)
+    val (typeName, isArray) = resolveTypeName(declaration.argument.typeName)
+    return parameter.copy(
+      column = named.copy(type = Identifier(name = typeName), isArray = isArray, arrayDims = if (isArray) 1 else 0),
+    )
   }
 
   /**
@@ -399,3 +440,10 @@ internal fun readReservedWords(connection: Connection): Set<String> = buildSet {
     }
   }
 }
+
+/**
+ * The declaration of the argument that holds a single placeholder of a `CALL`.
+ *
+ * @property isWholeArgument whether the placeholder is the entire argument, so the declared type is its type.
+ */
+private class CallArgumentDeclaration(val argument: ProcedureArgument, val isWholeArgument: Boolean)

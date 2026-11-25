@@ -150,7 +150,7 @@ internal class JdbcParameterCatalog(private val connection: Connection) : Parame
 }
 
 /** Returns the elements of a `text[]` value, none when it is SQL `NULL`. */
-private fun readTextArray(array: SqlArray?): List<String> {
+internal fun readTextArray(array: SqlArray?): List<String> {
   @Suppress("UNCHECKED_CAST")
   return (array?.array as Array<String>?)?.toList().orEmpty()
 }

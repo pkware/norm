@@ -309,56 +309,67 @@ internal class PgCatalogLoader(private val connection: Connection) {
   }
 
   /**
-   * Looks up the parameter types and names for a stored procedure from `pg_proc`.
+   * Reads the arguments of the procedure with the given `pg_proc` OID.
    *
-   * Used to generate typed parameters for `CALL` statements. Queries the `public` schema only.
-   *
-   * Argument names come from `proargnames`. When a procedure has no named arguments,
-   * names fall back to `p1`, `p2`, etc.
-   *
-   * @param procName The unqualified procedure name to look up.
-   * @return The procedure's parameters in declaration order, or an empty list if the procedure
-   *   is not found in `pg_proc`.
+   * @param functionOid the `pg_proc.oid` of a procedure PostgreSQL resolved for a `CALL`.
+   * @return the procedure's arguments by role, each in declaration order. An argument without a name in `pg_proc` has
+   *   a `null` name.
+   * @throws IllegalStateException if `pg_proc` has no row with [functionOid].
    */
-  fun lookupProcedureParameters(procName: String): List<Parameter> = buildList {
+  @Throws(IllegalStateException::class)
+  fun loadProcedureSignature(functionOid: Long): ProcedureSignature {
+    var signature: ProcedureSignature? = null
     connection.query(
       """
-      SELECT p.proargnames, p.proargtypes, array_agg(t.typname::text ORDER BY ordinality) AS type_names
+      SELECT p.proargnames AS argument_names,
+             p.proargmodes::text[] AS argument_modes,
+             ARRAY(
+               SELECT t.typname::text
+               FROM unnest(coalesce(p.proallargtypes, p.proargtypes::oid[])) WITH ORDINALITY AS u(type_oid, position)
+               JOIN pg_catalog.pg_type t ON t.oid = u.type_oid
+               ORDER BY u.position
+             ) AS type_names
       FROM pg_catalog.pg_proc p
-      JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
-      CROSS JOIN LATERAL unnest(p.proargtypes) WITH ORDINALITY AS u(type_oid, ordinality)
-      JOIN pg_catalog.pg_type t ON t.oid = u.type_oid
-      WHERE p.proname = ?
-        AND n.nspname = 'public'
-      GROUP BY p.proargnames, p.proargtypes
+      WHERE p.oid::bigint = ?
       """.trimIndent(),
-      procName,
+      functionOid,
     ) { resultSet ->
-      if (isNotEmpty()) return@query
-      @Suppress("UNCHECKED_CAST")
-      val typeNames = (resultSet.getArray("type_names").array as Array<String>).toList()
-      val argNamesArray = resultSet.getArray("proargnames")
-      val argNames = if (argNamesArray != null) {
-        @Suppress("UNCHECKED_CAST")
-        (argNamesArray.array as Array<String>).toList()
-      } else {
-        typeNames.indices.map { "p${it + 1}" }
+      val names = readTextArray(resultSet.getArray("argument_names"))
+      val typeNames = readTextArray(resultSet.getArray("type_names"))
+      val modes = resultSet.getArray("argument_modes")?.let(::readTextArray) ?: List(typeNames.size) { "i" }
+      val arguments = typeNames.mapIndexed { index, typeName ->
+        ProcedureArgument(names.getOrNull(index)?.takeIf { it.isNotEmpty() }, typeName)
       }
-      for ((index, typeName) in typeNames.withIndex()) {
-        add(
-          Parameter(
-            number = index + 1,
-            column = Column(
-              name = argNames.getOrElse(index) { "p${index + 1}" },
-              notNull = true,
-              type = Identifier(name = typeName),
-            ),
-          ),
-        )
-      }
+      signature = ProcedureSignature(
+        inputs = arguments.filterIndexed { index, _ -> modes[index] in INPUT_ARGUMENT_MODES },
+        outputs = arguments.filterIndexed { index, _ -> modes[index] in OUTPUT_ARGUMENT_MODES },
+      )
     }
+    return checkNotNull(signature) { "pg_proc has no row with oid $functionOid" }
   }
 }
+
+/** Holds the `pg_proc.proargmodes` values of arguments the caller passes: `IN`, `INOUT`, and `VARIADIC`. */
+private val INPUT_ARGUMENT_MODES = setOf("i", "b", "v")
+
+/** Holds the `pg_proc.proargmodes` values of arguments a procedure returns: `OUT` and `INOUT`. */
+private val OUTPUT_ARGUMENT_MODES = setOf("o", "b")
+
+/**
+ * The arguments of a stored procedure.
+ *
+ * @property inputs the `IN`, `INOUT` and `VARIADIC` arguments, in declaration order.
+ * @property outputs the `OUT` and `INOUT` arguments, in declaration order.
+ */
+internal class ProcedureSignature(val inputs: List<ProcedureArgument>, val outputs: List<ProcedureArgument>)
+
+/**
+ * One argument of a stored procedure.
+ *
+ * @property name the declared name, `null` when the argument has none.
+ * @property typeName the `pg_type.typname` of the declared type. Array types start with `_`.
+ */
+internal class ProcedureArgument(val name: String?, val typeName: String)
 
 /**
  * One `pg_catalog` function signature safe-listed as TOTAL on non-null input — see

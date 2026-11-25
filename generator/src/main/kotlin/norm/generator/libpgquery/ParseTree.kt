@@ -279,16 +279,7 @@ internal value class ExplainStatement(private val node: JsonValue.JsonObject) {
 
 /** A `CallStmt`. */
 @JvmInline
-internal value class CallStatement(private val node: JsonValue.JsonObject) {
-
-  /** The name as `pg_proc` stores it, or `null` when the call writes a schema part. */
-  val procedureName: String?
-    get() = node.objectField("funccall")
-      ?.objectArrayField("funcname")
-      ?.singleOrNull()
-      ?.objectField("String")
-      ?.stringField("sval")
-}
+internal value class CallStatement(private val node: JsonValue.JsonObject)
 
 private fun resultTargets(items: List<JsonValue.JsonObject>, input: Utf8Input): List<ResultTarget> =
   items.mapNotNull { it.objectField("ResTarget") }.map { ResultTarget(it, input) }

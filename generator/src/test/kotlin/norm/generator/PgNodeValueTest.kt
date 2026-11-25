@@ -27,4 +27,14 @@ class PgNodeValueTest {
 
     assertThat(tree.nodesTopDown().map { it.name }.toList()).containsExactly("A", "B", "C")
   }
+
+  @Test
+  fun `a null A_CONST reads as a node with isnull set`() {
+    val tree = parsePgNodeValue("{FUNCCALL :args ({A_CONST NULL :location 16} {A_CONST :val 1 :location 20})}")
+
+    val constants = tree.nodesTopDown().filter { it.name == "A_CONST" }.toList()
+
+    assertThat(constants.map { it.boolean("isnull") }).containsExactly(true, null)
+    assertThat(constants.map { it.int("location") }).containsExactly(16, 20)
+  }
 }
