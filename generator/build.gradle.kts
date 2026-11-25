@@ -33,6 +33,7 @@ dependencies {
   implementation(libs.chicory.runtime)
   implementation(libs.chicory.wasi)
   implementation(libs.kotlinPoet)
+  compileOnly(libs.postgresql)
 
   testImplementation(libs.bundles.mockito)
   testImplementation(libs.bundles.testcontainers)

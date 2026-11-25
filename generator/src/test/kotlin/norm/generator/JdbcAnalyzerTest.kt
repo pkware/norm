@@ -1,5 +1,6 @@
 package norm.generator
 
+import assertk.assertFailure
 import assertk.assertThat
 import assertk.assertions.contains
 import assertk.assertions.containsExactly
@@ -9,11 +10,15 @@ import assertk.assertions.hasSize
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
+import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotEmpty
 import assertk.assertions.isNotNull
 import assertk.assertions.isTrue
+import assertk.assertions.messageContains
 import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeAll
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
@@ -26,6 +31,7 @@ import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import java.sql.Connection
 import java.sql.DriverManager
+import java.sql.SQLException
 
 // Every test in this class shares one JDBC Connection (see the companion object below) -- a
 // java.sql.Connection is not safe for concurrent use from multiple threads, and this repository
@@ -274,7 +280,7 @@ class JdbcAnalyzerTest {
       "CALL Update_String_Type(?, ?)",
     ],
   )
-  fun `analyzeQuery names the parameters of a CALL from pg_proc`(sql: String) {
+  fun `analyzeQuery names the parameters of a CALL from the procedure it resolves`(sql: String) {
     val catalog = analyzer.buildCatalog()
     val parsed = ParsedQuery("updateStringType", Command.EXEC, sql, emptyList())
 
@@ -284,35 +290,25 @@ class JdbcAnalyzerTest {
   }
 
   @Test
-  fun `analyzeQuery looks up a procedure whose quoted name holds a single quote`() {
-    val catalog = analyzer.buildCatalog()
-    val parsed = ParsedQuery("missing", Command.EXEC, "CALL \"it's\"()", emptyList())
+  fun `analyzeQuery resolves a procedure whose quoted name holds a single quote`() {
+    execute("CREATE PROCEDURE \"it's\"(quoted_argument int) LANGUAGE sql AS 'SELECT 1'")
 
-    val query = analyzer.analyzeQuery(parsed, catalog)
+    try {
+      val query = analyzeCall("CALL \"it's\"(?)")
 
-    assertThat(query.columns).isEmpty()
-    assertThat(query.params).isEmpty()
+      assertThat(query.columns).isEmpty()
+      assertThat(query.params.map { it.column!!.name }).containsExactly("quoted_argument")
+    } finally {
+      execute("DROP PROCEDURE IF EXISTS \"it's\"")
+    }
   }
 
-  /**
-   * A schema-qualified procedure name has two parts, so `analyzeCallParameters` skips the `pg_proc` lookup and
-   * falls back to `prepareStatement(...).parameterMetaData`. The lookup is exercised by
-   * `analyzeQuery handles CALL with parameters`.
-   */
   @Test
-  fun `analyzeQuery handles schema-qualified CALL with parameters via the prepareStatement fallback`() {
-    val catalog = analyzer.buildCatalog()
-    val parsed = ParsedQuery(
-      "updateStringType",
-      Command.EXEC,
-      "CALL public.update_string_type(?, ?)",
-      emptyList(),
-    )
+  fun `analyzeQuery names the parameters of a schema-qualified CALL from the procedure it resolves`() {
+    val query = analyzeCall("CALL public.update_string_type(?, ?)")
 
-    val query = analyzer.analyzeQuery(parsed, catalog)
-
-    assertThat(query.columns).isEmpty()
-    assertThat(query.params).hasSize(2)
+    assertThat(query.params.map { it.column!!.name }).containsExactly("p_id", "p_new_value")
+    assertThat(query.params.map { it.column!!.type.name }).containsExactly("int4", "text")
   }
 
   @Test
@@ -1577,16 +1573,16 @@ class JdbcAnalyzerTest {
     }
 
     @Test
-    fun `lookupProcedureParameters keeps a type name that contains a comma as one parameter`() {
+    fun `analyzeQuery keeps a type name that contains a comma as one parameter`() {
       execute(
         "CREATE DOMAIN \"a,b\" AS int",
         "CREATE PROCEDURE comma_domain_procedure(p \"a,b\") LANGUAGE sql AS 'SELECT 1'",
       )
 
       try {
-        val parameters = PgCatalogLoader(connection).lookupProcedureParameters("comma_domain_procedure")
+        val query = analyzeCall("CALL comma_domain_procedure(?)")
 
-        assertThat(parameters.map { it.column!!.type.name }).containsExactly("a,b")
+        assertThat(query.params.map { it.column!!.type.name }).containsExactly("a,b")
       } finally {
         execute("DROP PROCEDURE IF EXISTS comma_domain_procedure", "DROP DOMAIN IF EXISTS \"a,b\"")
       }
@@ -1609,6 +1605,390 @@ class JdbcAnalyzerTest {
       } finally {
         execute("DROP SCHEMA IF EXISTS wildcard_names CASCADE")
       }
+    }
+  }
+
+  private fun execute(vararg statements: String) {
+    connection.createStatement().use { statement -> statements.forEach { statement.execute(it) } }
+  }
+
+  private fun analyzeCall(sql: String): Query =
+    analyzer.analyzeQuery(ParsedQuery("callQuery", Command.EXEC, sql, emptyList()), analyzer.buildCatalog())
+
+  private fun Query.parameterNames(): List<String> = params.map { it.column!!.name }
+
+  private fun Query.parameterTypes(): List<String> = params.map { it.column!!.type.name }
+
+  private fun session(setting: String): String = connection.createStatement().use { statement ->
+    statement.executeQuery("SELECT current_setting('$setting')").use { resultSet ->
+      resultSet.next()
+      resultSet.getString(1)
+    }
+  }
+
+  @Nested
+  inner class CallProcedureResolution {
+
+    @Test
+    fun `a CALL of a nonexistent procedure fails with the SQLException PostgreSQL raised`() {
+      assertFailure { analyzeCall("CALL no_such_procedure(?)") }
+        .isInstanceOf(SQLException::class)
+        .messageContains("no_such_procedure")
+    }
+
+    @Test
+    fun `a CALL of a nonexistent procedure without placeholders fails`() {
+      assertFailure { analyzeCall("CALL no_such_procedure()") }
+        .isInstanceOf(SQLException::class)
+        .messageContains("no_such_procedure")
+    }
+
+    @Test
+    fun `an ambiguous CALL fails with the SQLException PostgreSQL raised`() {
+      execute(
+        "CREATE PROCEDURE ambiguous_call(a int, b bigint) LANGUAGE sql AS 'SELECT 1'",
+        "CREATE PROCEDURE ambiguous_call(a bigint, b int) LANGUAGE sql AS 'SELECT 1'",
+      )
+
+      try {
+        assertFailure { analyzeCall("CALL ambiguous_call(1, 1)") }
+          .isInstanceOf(SQLException::class)
+          .messageContains("not unique")
+      } finally {
+        execute(
+          "DROP PROCEDURE IF EXISTS ambiguous_call(int, bigint)",
+          "DROP PROCEDURE IF EXISTS ambiguous_call(bigint, int)",
+        )
+      }
+    }
+
+    @Test
+    fun `an unqualified CALL resolves a procedure in a schema on the search path`() {
+      execute(
+        "CREATE SCHEMA call_search_path",
+        "CREATE PROCEDURE call_search_path.only_here(declared_name text) LANGUAGE sql AS 'SELECT 1'",
+        "SET search_path TO call_search_path, public",
+      )
+
+      try {
+        val query = analyzeCall("CALL only_here(?)")
+
+        assertThat(query.parameterNames()).containsExactly("declared_name")
+        assertThat(query.parameterTypes()).containsExactly("text")
+      } finally {
+        execute("RESET search_path", "DROP SCHEMA IF EXISTS call_search_path CASCADE")
+      }
+    }
+
+    @Test
+    fun `an unqualified CALL of a procedure outside the search path fails`() {
+      execute(
+        "CREATE SCHEMA call_off_path",
+        "CREATE PROCEDURE call_off_path.only_there(declared_name text) LANGUAGE sql AS 'SELECT 1'",
+      )
+
+      try {
+        assertFailure { analyzeCall("CALL only_there(?)") }.isInstanceOf(SQLException::class)
+      } finally {
+        execute("DROP SCHEMA IF EXISTS call_off_path CASCADE")
+      }
+    }
+
+    @Test
+    fun `a schema-qualified CALL resolves the procedure in the schema it names`() {
+      execute(
+        "CREATE SCHEMA call_qualified",
+        "CREATE PROCEDURE call_qualified.p(qualified_name int) LANGUAGE sql AS 'SELECT 1'",
+        "CREATE PROCEDURE public.p(public_name text) LANGUAGE sql AS 'SELECT 1'",
+      )
+
+      try {
+        val query = analyzeCall("CALL call_qualified.p(?)")
+
+        assertThat(query.parameterNames()).containsExactly("qualified_name")
+        assertThat(query.parameterTypes()).containsExactly("int4")
+      } finally {
+        execute("DROP PROCEDURE IF EXISTS public.p(text)", "DROP SCHEMA IF EXISTS call_qualified CASCADE")
+      }
+    }
+
+    @Test
+    fun `an overloaded CALL takes the parameters of the overload PostgreSQL resolves`() {
+      execute(
+        "CREATE PROCEDURE overloaded(first_integer int) LANGUAGE sql AS 'SELECT 1'",
+        "CREATE PROCEDURE overloaded(first_text text) LANGUAGE sql AS 'SELECT 1'",
+        "CREATE PROCEDURE overloaded(left_integer int, right_integer int) LANGUAGE sql AS 'SELECT 1'",
+      )
+
+      try {
+        assertThat(analyzeCall("CALL overloaded(?::int)").parameterNames()).containsExactly("first_integer")
+        assertThat(analyzeCall("CALL overloaded(?::text)").parameterNames()).containsExactly("first_text")
+        assertThat(analyzeCall("CALL overloaded(?, ?)").parameterNames())
+          .containsExactly("left_integer", "right_integer")
+      } finally {
+        execute(
+          "DROP PROCEDURE IF EXISTS overloaded(int)",
+          "DROP PROCEDURE IF EXISTS overloaded(text)",
+          "DROP PROCEDURE IF EXISTS overloaded(int, int)",
+        )
+      }
+    }
+
+    @Test
+    fun `a zero-argument procedure and a one-argument overload resolve by the call`() {
+      execute(
+        "CREATE PROCEDURE zero_or_one() LANGUAGE sql AS 'SELECT 1'",
+        "CREATE PROCEDURE zero_or_one(only_argument int) LANGUAGE sql AS 'SELECT 1'",
+      )
+
+      try {
+        assertThat(analyzeCall("CALL zero_or_one()").params).isEmpty()
+        assertThat(analyzeCall("CALL zero_or_one(?)").parameterNames()).containsExactly("only_argument")
+      } finally {
+        execute("DROP PROCEDURE IF EXISTS zero_or_one()", "DROP PROCEDURE IF EXISTS zero_or_one(int)")
+      }
+    }
+  }
+
+  @Nested
+  inner class CallArguments {
+
+    @Test
+    fun `named notation in a different order names each placeholder after its argument`() {
+      execute("CREATE PROCEDURE named_order(a int, b text, c bool) LANGUAGE sql AS 'SELECT 1'")
+
+      try {
+        val query = analyzeCall("CALL named_order(c => ?, a => ?, b => ?)")
+
+        assertThat(query.parameterNames()).containsExactly("c", "a", "b")
+        assertThat(query.parameterTypes()).containsExactly("bool", "int4", "text")
+        assertThat(query.params.map { it.number }).containsExactly(1, 2, 3)
+      } finally {
+        execute("DROP PROCEDURE IF EXISTS named_order")
+      }
+    }
+
+    @Test
+    fun `an omitted default argument yields no parameter`() {
+      execute(
+        "CREATE PROCEDURE omitted_default(a int, b text DEFAULT 'x', c bool DEFAULT true) LANGUAGE sql AS 'SELECT 1'",
+      )
+
+      try {
+        val query = analyzeCall("CALL omitted_default(?, c => ?)")
+
+        assertThat(query.parameterNames()).containsExactly("a", "c")
+        assertThat(query.parameterTypes()).containsExactly("int4", "bool")
+      } finally {
+        execute("DROP PROCEDURE IF EXISTS omitted_default")
+      }
+    }
+
+    @Test
+    fun `an OUT argument between two IN arguments does not shift the names`() {
+      execute("CREATE PROCEDURE out_between(a int, OUT r int, b text) LANGUAGE sql AS 'SELECT 1'")
+
+      try {
+        val withNull = analyzeCall("CALL out_between(?, NULL, ?)")
+        val withPlaceholder = analyzeCall("CALL out_between(?, ?, ?)")
+
+        assertThat(withNull.parameterNames()).containsExactly("a", "b")
+        assertThat(withNull.parameterTypes()).containsExactly("int4", "text")
+        assertThat(withPlaceholder.parameterNames()).containsExactly("a", "r", "b")
+        assertThat(withPlaceholder.parameterTypes()).containsExactly("int4", "int4", "text")
+      } finally {
+        execute("DROP PROCEDURE IF EXISTS out_between")
+      }
+    }
+
+    @Test
+    fun `an INOUT argument names one placeholder`() {
+      execute("CREATE PROCEDURE inout_argument(INOUT total int, extra int) LANGUAGE plpgsql AS 'BEGIN END'")
+
+      try {
+        val query = analyzeCall("CALL inout_argument(?, ?)")
+
+        assertThat(query.parameterNames()).containsExactly("total", "extra")
+      } finally {
+        execute("DROP PROCEDURE IF EXISTS inout_argument")
+      }
+    }
+
+    @Test
+    fun `a domain-typed argument reports the domain and an array argument its element type`() {
+      execute(
+        "CREATE DOMAIN call_domain AS int",
+        "CREATE PROCEDURE domain_argument(d call_domain, items int[]) LANGUAGE sql AS 'SELECT 1'",
+      )
+
+      try {
+        val query = analyzeCall("CALL domain_argument(?, ?)")
+
+        assertThat(query.parameterNames()).containsExactly("d", "items")
+        assertThat(query.parameterTypes()).containsExactly("call_domain", "int4")
+        assertThat(query.params.map { it.column!!.isArray }).containsExactly(false, true)
+      } finally {
+        execute("DROP PROCEDURE IF EXISTS domain_argument", "DROP DOMAIN IF EXISTS call_domain")
+      }
+    }
+
+    @Test
+    fun `a domain outside the search path is reported by its own name`() {
+      execute(
+        "CREATE SCHEMA call_domain_schema",
+        "CREATE DOMAIN call_domain_schema.scoped AS int",
+        "CREATE PROCEDURE call_domain_schema.scoped_argument(d call_domain_schema.scoped) LANGUAGE sql AS 'SELECT 1'",
+      )
+
+      try {
+        val query = analyzeCall("CALL call_domain_schema.scoped_argument(?)")
+
+        assertThat(query.parameterTypes()).containsExactly("scoped")
+      } finally {
+        execute("DROP SCHEMA IF EXISTS call_domain_schema CASCADE")
+      }
+    }
+
+    @Test
+    fun `a literal argument yields no parameter and the placeholder after it takes its argument's name`() {
+      execute("CREATE PROCEDURE literal_first(a int, b text) LANGUAGE sql AS 'SELECT 1'")
+
+      try {
+        val query = analyzeCall("CALL literal_first(1, ?)")
+
+        assertThat(query.parameterNames()).containsExactly("b")
+        assertThat(query.params.map { it.number }).containsExactly(1)
+      } finally {
+        execute("DROP PROCEDURE IF EXISTS literal_first")
+      }
+    }
+
+    @Test
+    fun `a placeholder inside an expression takes the argument's name and the type PostgreSQL infers`() {
+      execute("CREATE PROCEDURE expression_argument(a int, b text) LANGUAGE sql AS 'SELECT 1'")
+
+      try {
+        val query = analyzeCall("CALL expression_argument(?, ? || 'x')")
+
+        assertThat(query.parameterNames()).containsExactly("a", "b")
+        assertThat(query.parameterTypes()).containsExactly("int4", "text")
+      } finally {
+        execute("DROP PROCEDURE IF EXISTS expression_argument")
+      }
+    }
+
+    @Test
+    fun `two placeholders in one argument are named by position`() {
+      execute("CREATE PROCEDURE shared_argument(a int, b text) LANGUAGE sql AS 'SELECT 1'")
+
+      try {
+        val query = analyzeCall("CALL shared_argument(?, ? || ?)")
+
+        assertThat(query.parameterNames()).containsExactly("a", "p2", "p3")
+      } finally {
+        execute("DROP PROCEDURE IF EXISTS shared_argument")
+      }
+    }
+
+    @Test
+    fun `placeholders in a variadic argument keep PostgreSQL's types`() {
+      execute("CREATE PROCEDURE variadic_argument(a int, VARIADIC rest int[]) LANGUAGE sql AS 'SELECT 1'")
+
+      try {
+        val query = analyzeCall("CALL variadic_argument(?, ?, ?)")
+
+        assertThat(query.parameterNames()).containsExactly("a", "p2", "p3")
+        assertThat(query.parameterTypes()).containsExactly("int4", "int4", "int4")
+      } finally {
+        execute("DROP PROCEDURE IF EXISTS variadic_argument")
+      }
+    }
+
+    @Test
+    fun `a long literal without a space does not stop the parse tree from being read`() {
+      execute("CREATE PROCEDURE long_literal(a int, b text) LANGUAGE sql AS 'SELECT 1'")
+      val plain = "x".repeat(200)
+      val punctuated = "{(".repeat(100)
+
+      try {
+        assertThat(analyzeCall("CALL long_literal(?, '$plain')").parameterNames()).containsExactly("a")
+        assertThat(analyzeCall("CALL long_literal(?, '$punctuated')").parameterNames()).containsExactly("a")
+        assertThat(analyzeCall("CALL long_literal(b => '$plain', a => ?)").parameterNames()).containsExactly("a")
+      } finally {
+        execute("DROP PROCEDURE IF EXISTS long_literal")
+      }
+    }
+
+    private fun assertLiteralDoesNotHideTheParameter(literal: String) {
+      execute("CREATE PROCEDURE wrapped_literal(a int, b text) LANGUAGE sql AS 'SELECT 1'")
+
+      try {
+        val query = analyzeCall("CALL wrapped_literal(?, '$literal')")
+
+        assertThat(query.parameterNames()).containsExactly("a")
+      } finally {
+        execute("DROP PROCEDURE IF EXISTS wrapped_literal")
+      }
+    }
+
+    @Test
+    fun `a literal that fills a wrapped line before a dropped space is read`() {
+      assertLiteralDoesNotHideTheParameter("a".repeat(76) + " }")
+    }
+
+    @Test
+    fun `a literal of multibyte characters that fills a wrapped line is read`() {
+      assertLiteralDoesNotHideTheParameter("é".repeat(38) + "}")
+    }
+
+    @Test
+    fun `parameters are not null`() {
+      val query = analyzeCall("CALL update_string_type(?, ?)")
+
+      assertThat(query.params.map { it.column!!.notNull }).containsExactly(true, true)
+    }
+  }
+
+  @Nested
+  inner class CallSessionSettings {
+
+    private val names = listOf("debug_print_parse", "debug_pretty_print", "client_min_messages")
+
+    private fun settings(): List<String> = names.map(::session)
+
+    @BeforeEach
+    @AfterEach
+    fun resetSettings() {
+      execute(*names.map { "RESET $it" }.toTypedArray())
+    }
+
+    @Test
+    fun `the session settings keep their values after a CALL is analyzed`() {
+      val before = settings()
+
+      analyzeCall("CALL update_string_type(?, ?)")
+
+      assertThat(settings()).isEqualTo(before)
+    }
+
+    @Test
+    fun `the session settings keep their values after a CALL fails`() {
+      val before = settings()
+
+      assertFailure { analyzeCall("CALL no_such_procedure(?)") }.isInstanceOf(SQLException::class)
+
+      assertThat(settings()).isEqualTo(before)
+    }
+
+    @Test
+    fun `the session settings keep their non-default values`() {
+      execute("SET debug_print_parse = on", "SET client_min_messages = warning")
+      val before = settings()
+
+      analyzeCall("CALL update_string_type(?, ?)")
+
+      assertThat(settings()).isEqualTo(before)
+      assertThat(before).containsExactly("on", "on", "warning")
     }
   }
 

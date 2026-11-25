@@ -537,27 +537,6 @@ class ParseTreeTest {
   }
 
   @Nested
-  inner class CallStatementViews {
-
-    private fun call(sql: String): CallStatement = checkNotNull(statement(sql).call)
-
-    @Test
-    fun `procedureName is the name of an unqualified procedure`() {
-      assertThat(call("CALL p(1)").procedureName).isEqualTo("p")
-    }
-
-    @Test
-    fun `procedureName is null for a schema-qualified procedure`() {
-      assertThat(call("CALL s.p(1)").procedureName).isNull()
-    }
-
-    @Test
-    fun `procedureName reads a quoted name without quotes`() {
-      assertThat(call("CALL \"My Proc\"(1)").procedureName).isEqualTo("My Proc")
-    }
-  }
-
-  @Nested
   inner class OutputStatementViews {
 
     @Test
