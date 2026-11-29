@@ -54,6 +54,8 @@ internal class RecordingMachine(private val instance: Instance, private val dele
       .apply { isAccessible = true }
       .get(recoverable)
 
+    private val recordLock = Any()
+
     /**
      * Runs [block] on a [LibPgQuery] instance that uses a [RecordingMachine], and returns the texts that the calling
      * thread passed to the parser and the lexer, including calls that throw.
@@ -61,10 +63,12 @@ internal class RecordingMachine(private val instance: Instance, private val dele
      * The recording instance replaces the one that [LibPgQuery] holds and is swapped back when [block] ends. Reflection
      * does the swap because [LibPgQuery] offers no way to install another instance.
      *
+     * Calls to [record] run one at a time, because [LibPgQuery] holds a single instance.
+     *
      * @throws IllegalStateException if [LibPgQuery] discarded the recording instance during [block], which happens
      *   after a call throws. The recorded texts would then be incomplete.
      */
-    fun record(block: () -> Unit): RecordedCalls {
+    fun record(block: () -> Unit): RecordedCalls = synchronized(recordLock) {
       val calls = RecordedCalls()
       val recordingInstance = newInstance { RecordingMachine(it, LibPgQueryMachine(it)) }
       val original = synchronized(lock) {
@@ -82,7 +86,7 @@ internal class RecordingMachine(private val instance: Instance, private val dele
         }
       }
       check(isStillInstalled) { "LibPgQuery dropped the recording instance while the block ran" }
-      return calls
+      calls
     }
   }
 }
