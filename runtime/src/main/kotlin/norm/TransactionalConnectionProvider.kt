@@ -70,7 +70,7 @@ public class TransactionalConnectionProvider(private val dataSource: DataSource)
     }
   }
 
-  @Throws(SQLException::class, IllegalStateException::class)
+  @Throws(SQLException::class, IllegalStateException::class, RollbackException::class)
   override fun <R> transactionWithResult(readOnly: Boolean, body: TransactionScope.() -> R): R {
     val parent = activeTransaction.get()
     return if (parent != null) {
@@ -82,21 +82,19 @@ public class TransactionalConnectionProvider(private val dataSource: DataSource)
 
   private fun <R> executeOutermost(readOnly: Boolean, body: TransactionScope.() -> R): R {
     val connection = dataSource.connection
-    try {
+    val outcome = runCatching {
       val tx = beginOutermost(connection, readOnly)
-      val scope = TransactionScopeImpl()
-      val result: R
-      try {
-        result = scope.body()
+      val result = try {
+        TransactionScopeImpl().body()
       } catch (expected: Throwable) {
-        connection.rollback()
-        throw expected
+        throw rollBackAfter(expected, connection)
       }
       commitOrRollback(tx, connection)
-      return result
-    } finally {
-      cleanupOutermost(connection)
+      result
     }
+    val failure = cleanupOutermost(connection, outcome.exceptionOrNull())
+    if (failure != null) throw failure
+    return outcome.getOrThrow()
   }
 
   private fun beginOutermost(connection: Connection, readOnly: Boolean): Transaction {
@@ -118,13 +116,42 @@ public class TransactionalConnectionProvider(private val dataSource: DataSource)
     }
   }
 
-  private fun cleanupOutermost(connection: Connection) {
+  /**
+   * Returns the throwable the caller receives: [thrown] with a rollback failure suppressed onto it, or the rollback
+   * failure itself when [thrown] is the [RollbackException] signal.
+   */
+  private fun rollBackAfter(thrown: Throwable, connection: Connection): Throwable {
+    val primary = thrown.takeUnless { it is RollbackException }
+    return primary.thenAttempt { connection.rollback() } ?: thrown
+  }
+
+  /**
+   * Returns the throwable the caller receives, or `null` when there is none. The first failure among [failure] and the
+   * cleanup steps is returned, with later failures added to its suppressed list. The [RollbackException] signal is
+   * returned only when no step fails.
+   */
+  private fun cleanupOutermost(connection: Connection, failure: Throwable?): Throwable? {
     activeTransaction.remove()
+    val primary = failure.takeUnless { it is RollbackException }
     // Order is significant: both isReadOnly and autoCommit must be reset before close()
     // because pooled connections may not reset them on return to the pool.
-    connection.isReadOnly = false
-    connection.autoCommit = true
-    connection.close()
+    return primary
+      .thenAttempt { connection.isReadOnly = false }
+      .thenAttempt { connection.autoCommit = true }
+      .thenAttempt { connection.close() } ?: failure
+  }
+
+  private inline fun Throwable?.thenAttempt(step: () -> Unit): Throwable? {
+    if (this != null) {
+      suppressFailuresOf(step)
+      return this
+    }
+    return try {
+      step()
+      null
+    } catch (cause: Throwable) {
+      cause
+    }
   }
 
   private fun <R> executeNested(parent: Transaction, readOnly: Boolean, body: TransactionScope.() -> R): R {
@@ -141,8 +168,8 @@ public class TransactionalConnectionProvider(private val dataSource: DataSource)
         connection.rollback(savepoint)
         throw RollbackException()
       } catch (expected: Throwable) {
-        connection.rollback(savepoint)
         parent.poisoned = true
+        expected.suppressFailuresOf { connection.rollback(savepoint) }
         throw expected
       }
       if (tx.poisoned) {

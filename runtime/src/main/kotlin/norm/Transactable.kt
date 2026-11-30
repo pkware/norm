@@ -40,7 +40,7 @@ public interface Transactable {
    * Runs [body] in a transaction and returns its result.
    *
    * Behaves like [transaction] but returns a value. Call [TransactionScope.rollback] to roll
-   * back — `RollbackException` propagates to the caller since there is no result to return.
+   * back; the resulting [RollbackException] propagates to the caller since there is no result to return.
    * In a nested call, the enclosing transaction is not poisoned by an explicit rollback.
    *
    * Nesting a read-write transaction inside a read-only one throws [IllegalStateException].
@@ -50,7 +50,8 @@ public interface Transactable {
    * @return The result produced by [body].
    * @throws SQLException if a database access error occurs.
    * @throws IllegalStateException if a read-write transaction is nested inside a read-only one.
+   * @throws RollbackException if [body] calls [TransactionScope.rollback] and the rollback succeeds.
    */
-  @Throws(SQLException::class, IllegalStateException::class)
+  @Throws(SQLException::class, IllegalStateException::class, RollbackException::class)
   public fun <R> transactionWithResult(readOnly: Boolean = true, body: TransactionScope.() -> R): R
 }

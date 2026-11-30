@@ -3,8 +3,13 @@ package norm
 import assertk.assertThat
 import assertk.assertions.contains
 import assertk.assertions.containsAll
+import assertk.assertions.containsExactly
+import assertk.assertions.doesNotContain
+import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
+import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotNull
+import assertk.assertions.isSameInstanceAs
 import assertk.assertions.isTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Nested
@@ -19,6 +24,7 @@ import org.testcontainers.junit.jupiter.Testcontainers
 import java.sql.Connection
 import java.sql.DriverManager
 import java.sql.SQLException
+import java.sql.Savepoint
 import java.util.concurrent.ConcurrentHashMap
 import javax.sql.DataSource
 
@@ -389,6 +395,240 @@ class TransactionalConnectionProviderTest {
   }
 
   @Nested
+  inner class OutermostCleanupFailures {
+
+    private val recordingDataSource = RecordingDataSource(postgres.jdbcUrl, postgres.username, postgres.password)
+    private val recordingProvider = TransactionalConnectionProvider(recordingDataSource)
+    private val bodyFailure = IllegalArgumentException("body failed")
+    private val beginCalls = listOf("setAutoCommit(false)", "setReadOnly(true)")
+    private val resetCalls = listOf("setReadOnly(false)", "setAutoCommit(true)", "close")
+
+    private fun thrownBy(block: () -> Any?): Throwable = assertThrows<Throwable> { block() }
+
+    private fun assertClosedAfter(vararg expectedCalls: String) {
+      val connection = recordingDataSource.connections.single()
+      assertThat(connection.calls).isEqualTo(beginCalls + expectedCalls)
+      assertThat(connection.closed).isTrue()
+    }
+
+    @Test
+    fun `body failure with rollback failing — body failure thrown with rollback failure suppressed`() {
+      val rollbackFailure = recordingDataSource.failOn("rollback")
+
+      val thrown = thrownBy { recordingProvider.transaction { throw bodyFailure } }
+
+      assertThat(thrown).isSameInstanceAs(bodyFailure)
+      assertThat(thrown.suppressed.toList()).containsExactly(rollbackFailure)
+      assertClosedAfter("rollback", *resetCalls.toTypedArray())
+    }
+
+    @Test
+    fun `body failure with setReadOnly failing — body failure thrown with reset failure suppressed`() {
+      val resetFailure = recordingDataSource.failOn("setReadOnly(false)")
+
+      val thrown = thrownBy { recordingProvider.transaction { throw bodyFailure } }
+
+      assertThat(thrown).isSameInstanceAs(bodyFailure)
+      assertThat(thrown.suppressed.toList()).containsExactly(resetFailure)
+      assertClosedAfter("rollback", *resetCalls.toTypedArray())
+    }
+
+    @Test
+    fun `body failure with setAutoCommit failing — body failure thrown with reset failure suppressed`() {
+      val resetFailure = recordingDataSource.failOn("setAutoCommit(true)")
+
+      val thrown = thrownBy { recordingProvider.transaction { throw bodyFailure } }
+
+      assertThat(thrown).isSameInstanceAs(bodyFailure)
+      assertThat(thrown.suppressed.toList()).containsExactly(resetFailure)
+      assertClosedAfter("rollback", *resetCalls.toTypedArray())
+    }
+
+    @Test
+    fun `body failure with close failing — body failure thrown with close failure suppressed`() {
+      val closeFailure = recordingDataSource.failOn("close")
+
+      val thrown = thrownBy { recordingProvider.transaction { throw bodyFailure } }
+
+      assertThat(thrown).isSameInstanceAs(bodyFailure)
+      assertThat(thrown.suppressed.toList()).containsExactly(closeFailure)
+      assertClosedAfter("rollback", *resetCalls.toTypedArray())
+    }
+
+    @Test
+    fun `body failure with every step failing — body failure thrown with all failures suppressed in step order`() {
+      val failures = listOf("rollback", "setReadOnly(false)", "setAutoCommit(true)", "close")
+        .map { recordingDataSource.failOn(it) }
+
+      val thrown = thrownBy { recordingProvider.transactionWithResult { throw bodyFailure } }
+
+      assertThat(thrown).isSameInstanceAs(bodyFailure)
+      assertThat(thrown.suppressed.toList()).containsExactly(*failures.toTypedArray())
+      assertClosedAfter("rollback", *resetCalls.toTypedArray())
+    }
+
+    @Test
+    fun `body failure with no cleanup failure — nothing suppressed`() {
+      val thrown = thrownBy { recordingProvider.transaction { throw bodyFailure } }
+
+      assertThat(thrown).isSameInstanceAs(bodyFailure)
+      assertThat(thrown.suppressed.toList()).isEmpty()
+      assertClosedAfter("rollback", *resetCalls.toTypedArray())
+    }
+
+    @Test
+    fun `normal return with setReadOnly failing — reset failure thrown and connection closed`() {
+      val resetFailure = recordingDataSource.failOn("setReadOnly(false)")
+
+      val thrown = thrownBy { recordingProvider.transactionWithResult { 42 } }
+
+      assertThat(thrown).isSameInstanceAs(resetFailure)
+      assertThat(thrown.suppressed.toList()).isEmpty()
+      assertClosedAfter("commit", *resetCalls.toTypedArray())
+    }
+
+    @Test
+    fun `normal return with setAutoCommit failing — reset failure thrown and connection closed`() {
+      val resetFailure = recordingDataSource.failOn("setAutoCommit(true)")
+
+      val thrown = thrownBy { recordingProvider.transaction { } }
+
+      assertThat(thrown).isSameInstanceAs(resetFailure)
+      assertThat(thrown.suppressed.toList()).isEmpty()
+      assertClosedAfter("commit", *resetCalls.toTypedArray())
+    }
+
+    @Test
+    fun `normal return with later steps failing — first failure thrown with later failures suppressed`() {
+      val readOnlyFailure = recordingDataSource.failOn("setReadOnly(false)")
+      val autoCommitFailure = recordingDataSource.failOn("setAutoCommit(true)")
+      val closeFailure = recordingDataSource.failOn("close")
+
+      val thrown = thrownBy { recordingProvider.transaction { } }
+
+      assertThat(thrown).isSameInstanceAs(readOnlyFailure)
+      assertThat(thrown.suppressed.toList()).containsExactly(autoCommitFailure, closeFailure)
+      assertClosedAfter("commit", *resetCalls.toTypedArray())
+    }
+
+    @Test
+    fun `explicit rollback without failures — transaction returns normally`() {
+      recordingProvider.transaction { rollback() }
+
+      assertClosedAfter("rollback", *resetCalls.toTypedArray())
+    }
+
+    @Test
+    fun `explicit rollback without failures — transactionWithResult throws RollbackException`() {
+      val thrown = thrownBy { recordingProvider.transactionWithResult { rollback() } }
+
+      assertThat(thrown).isInstanceOf<RollbackException>()
+      assertThat(thrown.suppressed.toList()).isEmpty()
+      assertClosedAfter("rollback", *resetCalls.toTypedArray())
+    }
+
+    @Test
+    fun `explicit rollback with rollback failing — transaction throws the rollback failure`() {
+      val rollbackFailure = recordingDataSource.failOn("rollback")
+
+      val thrown = thrownBy { recordingProvider.transaction { rollback() } }
+
+      assertThat(thrown).isSameInstanceAs(rollbackFailure)
+      assertThat(thrown.suppressed.toList()).isEmpty()
+      assertClosedAfter("rollback", *resetCalls.toTypedArray())
+    }
+
+    @Test
+    fun `explicit rollback with rollback failing — transactionWithResult throws the rollback failure`() {
+      val rollbackFailure = recordingDataSource.failOn("rollback")
+
+      val thrown = thrownBy { recordingProvider.transactionWithResult { rollback() } }
+
+      assertThat(thrown).isSameInstanceAs(rollbackFailure)
+      assertThat(thrown.suppressed.toList()).isEmpty()
+      assertClosedAfter("rollback", *resetCalls.toTypedArray())
+    }
+
+    @Test
+    fun `explicit rollback with a reset step failing — transaction throws the reset failure`() {
+      val resetFailure = recordingDataSource.failOn("setAutoCommit(true)")
+
+      val thrown = thrownBy { recordingProvider.transaction { rollback() } }
+
+      assertThat(thrown).isSameInstanceAs(resetFailure)
+      assertThat(thrown.suppressed.toList()).isEmpty()
+      assertClosedAfter("rollback", *resetCalls.toTypedArray())
+    }
+
+    @Test
+    fun `explicit rollback with a reset step failing — transactionWithResult throws the reset failure`() {
+      val resetFailure = recordingDataSource.failOn("setAutoCommit(true)")
+
+      val thrown = thrownBy { recordingProvider.transactionWithResult { rollback() } }
+
+      assertThat(thrown).isSameInstanceAs(resetFailure)
+      assertThat(thrown.suppressed.toList()).isEmpty()
+      assertClosedAfter("rollback", *resetCalls.toTypedArray())
+    }
+
+    @Test
+    fun `explicit rollback with every step failing — transaction throws first failure, rest suppressed`() {
+      val failures = listOf("rollback", "setReadOnly(false)", "setAutoCommit(true)", "close")
+        .map { recordingDataSource.failOn(it) }
+
+      val thrown = thrownBy { recordingProvider.transaction { rollback() } }
+
+      assertThat(thrown).isSameInstanceAs(failures.first())
+      assertThat(thrown.suppressed.toList()).containsExactly(*failures.drop(1).toTypedArray())
+      assertClosedAfter("rollback", *resetCalls.toTypedArray())
+    }
+
+    @Test
+    fun `explicit rollback with every step failing — transactionWithResult throws first failure, rest suppressed`() {
+      val failures = listOf("rollback", "setReadOnly(false)", "setAutoCommit(true)", "close")
+        .map { recordingDataSource.failOn(it) }
+
+      val thrown = thrownBy { recordingProvider.transactionWithResult { rollback() } }
+
+      assertThat(thrown).isSameInstanceAs(failures.first())
+      assertThat(thrown.suppressed.toList()).containsExactly(*failures.drop(1).toTypedArray())
+      assertClosedAfter("rollback", *resetCalls.toTypedArray())
+    }
+  }
+
+  @Nested
+  inner class NestedRollbackFailure {
+
+    @Test
+    fun `savepoint rollback failing — body failure thrown with rollback failure suppressed and outer rolled back`() {
+      val recordingDataSource = RecordingDataSource(postgres.jdbcUrl, postgres.username, postgres.password)
+      val recordingProvider = TransactionalConnectionProvider(recordingDataSource)
+      val bodyFailure = IllegalArgumentException("body failed")
+      val savepointFailure = recordingDataSource.failOn("rollback(savepoint)")
+      var nestedThrown: Throwable? = null
+
+      recordingProvider.transaction(readOnly = false) {
+        insertRow("outer", recordingProvider)
+        try {
+          recordingProvider.transaction(readOnly = false) {
+            insertRow("inner", recordingProvider)
+            throw bodyFailure
+          }
+        } catch (caught: IllegalArgumentException) {
+          nestedThrown = caught
+        }
+      }
+
+      assertThat(nestedThrown).isSameInstanceAs(bodyFailure)
+      assertThat(bodyFailure.suppressed.toList()).containsExactly(savepointFailure)
+      val calls = recordingDataSource.connections.single().calls
+      assertThat(calls).contains("rollback")
+      assertThat(calls).doesNotContain("commit")
+      assertThat(countRows()).isEqualTo(0)
+    }
+  }
+
+  @Nested
   inner class VirtualThreads {
 
     @Test
@@ -419,8 +659,8 @@ class TransactionalConnectionProviderTest {
     }
   }
 
-  private fun insertRow(value: String) {
-    provider.withConnection { conn ->
+  private fun insertRow(value: String, target: ConnectionProvider = provider) {
+    target.withConnection { conn ->
       conn.prepareStatement("INSERT INTO test_data (value) VALUES (?)").use { stmt ->
         stmt.setString(1, value)
         stmt.executeUpdate()
@@ -458,11 +698,17 @@ class TransactionalConnectionProviderTest {
   }
 
   /**
-   * A real JDBC connection that records [rollback], [setAutoCommit], and [close] calls so tests can
-   * assert on connection lifecycle without mocking. All other operations delegate unchanged to the
-   * underlying connection.
+   * A real JDBC connection that records its lifecycle calls so tests can assert on them without mocking.
+   * A call listed in [failures] throws its mapped exception; every call except `close` throws before
+   * reaching the underlying connection, and `close` always closes it first.
+   *
+   * @property calls the calls received so far, as `name(argument)` for the calls that take one.
    */
-  private class RecordingConnection(private val delegate: Connection) : Connection by delegate {
+  private class RecordingConnection(
+    private val delegate: Connection,
+    private val failures: Map<String, SQLException>,
+  ) : Connection by delegate {
+    val calls: MutableList<String> = mutableListOf()
     var rollbackCount: Int = 0
       private set
     var lastAutoCommit: Boolean? = null
@@ -470,19 +716,43 @@ class TransactionalConnectionProviderTest {
     var closed: Boolean = false
       private set
 
+    private fun record(call: String) {
+      calls.add(call)
+      failures[call]?.let { throw it }
+    }
+
     override fun rollback() {
       rollbackCount++
+      record("rollback")
       delegate.rollback()
+    }
+
+    override fun rollback(savepoint: Savepoint) {
+      record("rollback(savepoint)")
+      delegate.rollback(savepoint)
+    }
+
+    override fun commit() {
+      record("commit")
+      delegate.commit()
+    }
+
+    override fun setReadOnly(readOnly: Boolean) {
+      record("setReadOnly($readOnly)")
+      delegate.setReadOnly(readOnly)
     }
 
     override fun setAutoCommit(autoCommit: Boolean) {
       lastAutoCommit = autoCommit
+      record("setAutoCommit($autoCommit)")
       delegate.setAutoCommit(autoCommit)
     }
 
     override fun close() {
       closed = true
+      calls.add("close")
       delegate.close()
+      failures["close"]?.let { throw it }
     }
 
     override fun isClosed(): Boolean = closed
@@ -491,6 +761,7 @@ class TransactionalConnectionProviderTest {
   /**
    * A [DataSource] that hands out real [DriverManager] connections wrapped in [RecordingConnection],
    * keeping every connection it created so tests can assert on their recorded lifecycle.
+   * [failOn] makes the named call fail on every connection it creates.
    */
   private class RecordingDataSource(
     private val url: String,
@@ -498,9 +769,12 @@ class TransactionalConnectionProviderTest {
     private val password: String,
   ) : DataSource {
     val connections: MutableList<RecordingConnection> = mutableListOf()
+    private val failures: MutableMap<String, SQLException> = mutableMapOf()
+
+    fun failOn(call: String): SQLException = SQLException("$call failed").also { failures[call] = it }
 
     override fun getConnection(): Connection {
-      val connection = RecordingConnection(DriverManager.getConnection(url, username, password))
+      val connection = RecordingConnection(DriverManager.getConnection(url, username, password), failures)
       connections.add(connection)
       return connection
     }
@@ -508,6 +782,7 @@ class TransactionalConnectionProviderTest {
     override fun getConnection(username: String?, password: String?): Connection {
       val connection = RecordingConnection(
         DriverManager.getConnection(url, username ?: this.username, password ?: this.password),
+        failures,
       )
       connections.add(connection)
       return connection

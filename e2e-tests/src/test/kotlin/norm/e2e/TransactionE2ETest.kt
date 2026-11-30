@@ -2,8 +2,10 @@ package norm.e2e
 
 import assertk.assertThat
 import assertk.assertions.isEqualTo
+import assertk.assertions.isNotNull
 import example.PostgresQueries
 import example.Queries
+import norm.RollbackException
 import norm.TransactionalConnectionProvider
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -56,6 +58,24 @@ class TransactionE2ETest : PostgresTestBase() {
       }
     }
 
+    assertThat(queries.all().list().size).isEqualTo(2)
+  }
+
+  @Test
+  fun `transactionWithResult rollback is catchable as RollbackException and does not persist`() {
+    insertRows(2)
+
+    val caught = try {
+      queries.transactionWithResult(readOnly = false) {
+        queries.deleteAll()
+        rollback()
+      }
+      null
+    } catch (rollbackSignal: RollbackException) {
+      rollbackSignal
+    }
+
+    assertThat(caught).isNotNull()
     assertThat(queries.all().list().size).isEqualTo(2)
   }
 
