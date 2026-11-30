@@ -471,34 +471,6 @@ internal class NodeTreeNullabilityAnalyzer(
     }
 
     /**
-     * `true` if [expression] contains an ordinary `Var` (`returningType == 0` — i.e. not an `OLD`
-     * or `NEW` reference, which carry their own independent, already-safe handling) whose `varno`
-     * is anything other than [relationVarno].
-     *
-     * A `RETURNING` that only reads the target relation's own columns (always present, whichever
-     * `WHEN` clause matched) or `OLD`/`NEW` references never needs a `MERGE`'s per-relation
-     * match-optionality resolved via `EXPLAIN` at all. Every non-`Var` branch delegates to
-     * [PgNodeExpression.children], so no variant can silently keep a child unwalked — e.g. a
-     * `RETURNING JSON_QUERY(source.column, ...)` is still walked into.
-     *
-     * @param depth remaining recursion budget; exhausting it answers `true` (needs resolving),
-     *   the same fail-toward-conservative default every depth guard in this file uses.
-     */
-    internal fun containsVarOutsideRelation(
-      expression: PgNodeExpression,
-      relationVarno: Int,
-      depth: Int = MAX_EXPRESSION_DEPTH,
-    ): Boolean {
-      if (depth <= 0) return true
-      val recurse = { childExpression: PgNodeExpression ->
-        containsVarOutsideRelation(childExpression, relationVarno, depth - 1)
-      }
-      if (expression !is PgNodeExpression.Var) return expression.children.any(recurse)
-      return expression.returningType == PgNodeExpression.VAR_RETURNING_TYPE_NORMAL &&
-        expression.varno != relationVarno
-    }
-
-    /**
      * Collects `Var`s proven non-null by [expression] when [expression] is a top-level `WHERE`
      * conjunct (i.e. it must evaluate to TRUE for the row to survive).
      */

@@ -4540,7 +4540,7 @@ class QueryAnalysisTest {
     @Test
     fun `INSERT with a LEFT JOIN in its own SELECT source reports NOT NULL, not fabricated nullable`() {
       // "id" and "bval" are RETURNING references to the just-inserted row's own assigned values
-      // (`ColumnNullabilityAnalyzer.analyzeNodeTree`'s `targetListByResno` substitution), not to
+      // (`ColumnNullabilityAnalyzer.analyzeStatementBlock`'s `targetListByResno` substitution), not to
       // the SELECT source's own output columns — a LEFT JOIN inside that source's `FROM` clause
       // produces `:varnullingrels` scoped to the source subquery, which never propagates to the
       // INSERT's own target-list assignment. On real Postgres, INSERT INTO b(id, bval) SELECT
@@ -5962,7 +5962,7 @@ class QueryAnalysisTest {
    * reports nullable precisely because `note` itself has no `NOT NULL` constraint in the catalog,
    * without this the expression would report NOT NULL wrongly. These tests exercise
    * [ColumnNullabilityAnalyzer.queryColumnNullabilityViaProsqlbody] and
-   * [ColumnNullabilityAnalyzer.analyzeNodeTree], which resolve that answer directly from the
+   * [ColumnNullabilityAnalyzer.analyzeStatementBlock], which resolve that answer directly from the
    * parsed statement, plus the cases (a star item, a trailing line comment) that must not disturb
    * that resolution.
    */
@@ -6073,7 +6073,7 @@ class QueryAnalysisTest {
    * A `RETURNING` expression read against a target column's general catalog constraint alone
    * would report `UPDATE t SET note = 'x' RETURNING lower(note)` nullable, even though `note` can
    * only ever be `'x'` in this result, because `note` itself has no `NOT NULL` constraint. These
-   * tests exercise [ColumnNullabilityAnalyzer.analyzeNodeTree]'s `:targetList`-to-`:returningList`
+   * tests exercise [ColumnNullabilityAnalyzer.analyzeStatementBlock]'s `:targetList`-to-`:returningList`
    * substitution: a `:returningList` `Var` on `(resultRelationVarno, attno)` is
    * evaluated as the matching `:targetList` assigned expression instead, gated by
    * `trustAssignedExpressions = '?' !in sql` and [isSubstitutionSafeForRelation] — plus
@@ -6171,7 +6171,7 @@ class QueryAnalysisTest {
     @Test
     fun `an untyped literal assigned to a jsonb column reports nullable rather than failing the whole probe`() {
       // The real UPDATE statement's own node tree types `data` as `jsonb` (see
-      // ColumnNullabilityAnalyzer.analyzeNodeTree), so `data -> 'zzz'` resolves the real jsonb `->`
+      // ColumnNullabilityAnalyzer.analyzeStatementBlock), so `data -> 'zzz'` resolves the real jsonb `->`
       // operator and reports nullable because the key may be absent.
       val query = analyzeWithSchema(schema, "UPDATE t SET data = '{\"a\":1}' RETURNING data -> 'zzz' AS v")
       assertThat(query.columns).hasSize(1)
@@ -6278,7 +6278,7 @@ class QueryAnalysisTest {
 
     @Test
     fun `an untyped range literal assigned to a DOMAIN over INT4RANGE reports nullable`() {
-      // ColumnNullabilityAnalyzer.analyzeNodeTree's substitution reads the :targetList expression
+      // ColumnNullabilityAnalyzer.analyzeStatementBlock's substitution reads the :targetList expression
       // PostgreSQL itself built for the real statement, here a CoerceToDomain wrapping the assigned
       // value. NodeTreeNullabilityAnalyzer.isNonNull recurses through CoerceToDomain
       // unconditionally, so this domain case cannot diverge from the overload the real RETURNING
@@ -6300,7 +6300,7 @@ class QueryAnalysisTest {
    * each substitute something else entirely for a value that assumption would otherwise treat as
    * provably non-null. These tests exercise [isSubstitutionSafeForRelation], which returns
    * `false` — unsafe to trust — for exactly those cases on the target or any inheritance descendant, so
-   * [ColumnNullabilityAnalyzer.analyzeNodeTree] leaves `:targetList` untrusted; plus
+   * [ColumnNullabilityAnalyzer.analyzeStatementBlock] leaves `:targetList` untrusted; plus
    * the negative case (a statement-level or `AFTER` trigger), where the substitution stays trusted.
    */
   @Nested
@@ -6582,7 +6582,7 @@ class QueryAnalysisTest {
       // prosqlbody reports "id" NOT NULL directly off its PRIMARY KEY catalog constraint — true
       // regardless of which INSERT/ON-CONFLICT branch actually ran. "tval" stays nullable: this
       // analyzer does not (yet) trace a CTE-nested INSERT's own :targetList/onConflict assignment
-      // the way it does for a top-level one (see ColumnNullabilityAnalyzer.analyzeNodeTree's targetListByResno
+      // the way it does for a top-level one (see ColumnNullabilityAnalyzer.analyzeStatementBlock's targetListByResno
       // KDoc), so it falls back to tval's own (nullable) catalog constraint — safe, though not as
       // precise as the confirmed 'x' this comment already documents. "oldv" stays nullable via
       // the blanket OLD-forcing rule.
@@ -6614,7 +6614,7 @@ class QueryAnalysisTest {
       // NOT NULL), oldv = NULL (genuinely nullable). "id" reports NOT NULL via its PRIMARY KEY
       // catalog constraint; "tval" reports nullable (this analyzer does not yet trace a
       // CTE-nested INSERT's own assignment the way it does for a top-level one — see
-      // `ColumnNullabilityAnalyzer.analyzeNodeTree`'s `targetListByResno` KDoc — so it falls back
+      // `ColumnNullabilityAnalyzer.analyzeStatementBlock`'s `targetListByResno` KDoc — so it falls back
       // to tval's own nullable catalog constraint, safe though not maximally precise); "oldv"
       // reports nullable via the blanket OLD-forcing rule.
       val query = analyzeWithSchema(
@@ -6712,7 +6712,7 @@ class QueryAnalysisTest {
       // splitting involved at all.
       // "id"/"tval"/"arr" are each reported NOT NULL or nullable from their own facts (PRIMARY KEY
       // catalog constraint; nullable catalog constraint with CTE-nested-assignment tracing not yet
-      // implemented, see `ColumnNullabilityAnalyzer.analyzeNodeTree`'s `targetListByResno` KDoc; a
+      // implemented, see `ColumnNullabilityAnalyzer.analyzeStatementBlock`'s `targetListByResno` KDoc; a
       // genuine array-literal constructor, never itself NULL), and "oldv" is nullable via the
       // blanket OLD-forcing rule — each independently of the others. On real Postgres, with a
       // fresh insert via ON CONFLICT — no prior row: id = 99, tval = 'x', arr = {1,2} (all
@@ -8154,19 +8154,14 @@ class QueryAnalysisTest {
 
     @Test
     fun `view-column alignment falls back to nullable on a target-entry count mismatch`() {
-      // No known real SQL reaches alignViewColumnNullability's fallback branch (see its own KDoc
-      // for the live sweep this backs), so this exercises the pure fallback logic directly with a
-      // synthetic mismatch.
-      DriverManager.getConnection(container.jdbcUrl, container.username, container.password).use { connection ->
-        val analyzer = ColumnNullabilityAnalyzer(connection, NullabilityCatalog(connection))
-
-        assertThat(analyzer.alignViewColumnNullability(listOf(false, true), expectedColumnCount = 3))
-          .isEqualTo(listOf(true, true, true))
-        assertThat(analyzer.alignViewColumnNullability(null, expectedColumnCount = 2))
-          .isEqualTo(listOf(true, true))
-        assertThat(analyzer.alignViewColumnNullability(listOf(false, false), expectedColumnCount = 2))
-          .isEqualTo(listOf(false, false))
-      }
+      // No known real SQL reaches alignedViewColumnNullability's fallback branch, so this
+      // exercises the pure fallback logic directly with a synthetic mismatch.
+      assertThat(alignedViewColumnNullability(listOf(false, true), expectedColumnCount = 3))
+        .isEqualTo(listOf(true, true, true))
+      assertThat(alignedViewColumnNullability(null, expectedColumnCount = 2))
+        .isEqualTo(listOf(true, true))
+      assertThat(alignedViewColumnNullability(listOf(false, false), expectedColumnCount = 2))
+        .isEqualTo(listOf(false, false))
     }
 
     @Test
