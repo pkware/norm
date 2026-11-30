@@ -24,7 +24,7 @@ public abstract class RealTransactable(connectionProvider: ConnectionProvider) :
     connectionProvider.transaction(readOnly, body)
   }
 
-  @Throws(SQLException::class, IllegalStateException::class)
+  @Throws(SQLException::class, IllegalStateException::class, RollbackException::class)
   override fun <R> transactionWithResult(readOnly: Boolean, body: TransactionScope.() -> R): R =
     connectionProvider.transactionWithResult(readOnly, body)
 }

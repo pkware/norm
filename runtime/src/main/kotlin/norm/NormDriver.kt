@@ -240,12 +240,4 @@ public class NormDriver(private val connectionProvider: ConnectionProvider) {
       if (resultSet.next()) resultSet.readLastRow(sql, rowReader) else null
     }
   }
-
-  private inline fun Throwable.suppressFailuresOf(cleanup: () -> Unit) {
-    try {
-      cleanup()
-    } catch (causeOfCleanup: Throwable) {
-      addSuppressed(causeOfCleanup)
-    }
-  }
 }
