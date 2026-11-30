@@ -189,28 +189,19 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
       buildViewSqlWithSentinels(connection, parsedSql) ?: replaceParameterPlaceholders(parsedSql) { "NULL" }
     return try {
       withProsqlbodyNodeTree(connection, substitutedSql) { nodeTree ->
-        val rangeTable = nodeTreeParser.parseRangeTableEntries(nodeTree).baseRelations()
-        val mergeAbsence = mergeAbsentVarnos(connection, nodeTreeParser, nodeTree, rangeTable, substitutedSql)
-        // Unresolvable abandons the whole probe via the elvis below. A `return null` inside the
-        // `when` itself crashes the Kotlin JVM backend (FixStackAnalyzer "Restore stack is
-        // unavailable"): a non-local return from an inline lambda, inside `try`, in a `when` expression.
-        val mergeAbsent = when (mergeAbsence) {
-          MergeAbsence.Unresolvable -> null
-          MergeAbsence.NotApplicable -> emptyMap()
-          is MergeAbsence.Resolved -> mergeAbsence.byVarno
-        } ?: return null
         // '?' in sql, not substitutedSql: a sentinel-substituted CONST is byte-identical to a
         // hand-written literal once embedded in the SQL text — the parsed tree retains no memory
         // of which one it was. `trustAssignedExpressions` is `false` whenever the original sql had
         // any parameter. That blocks the :targetList-to-:returningList substitution for the whole
         // statement, not just the specific assignment a parameter feeds, since there is no structural
         // way from here to tell which assignment(s) it was.
-        val nullability = analyzeNodeTree(
+        val nullability = analyzeStatementBlock(
           nodeTree,
-          sql = substitutedSql,
+          enclosingCtes = emptyMap(),
+          mergeSql = substitutedSql,
           trustAssignedExpressions = '?' !in sql,
-          mergeAbsentVarnos = mergeAbsent,
-        )
+          directCteMergeSql = substitutedSql,
+        ) ?: return null
         val provenance = NodeTreeProvenanceResolver().resolveColumnProvenance(nodeTree).map { columnProvenance ->
           columnProvenance?.let { resolveNodeTreeProvenanceExpression(parsedSql, nodeTree, it) }
         }
@@ -226,7 +217,7 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
 
   /**
    * Resolves each result column's source column name from [PgNodeTreeParser.resultProjection]'s
-   * entries for [nodeTree] — the same projection [analyzeNodeTree] reads for nullability, so the two
+   * entries for [nodeTree] — the same projection [analyzeStatementBlock] reads for nullability, so the two
    * stay index-aligned.
    *
    * Each entry's own `:resorigtbl`/`:resorigcol` — [TargetEntry.originalTableOid] and
@@ -251,28 +242,42 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
     }
 
   /**
-   * Computes per-column nullability from [nodeTree] — the `pg_rewrite.ev_action` text of a
-   * temporary view, or the `pg_proc.prosqlbody` text of a temporary probe function; both share the
-   * same post-parse-analysis `{QUERY ...}` node shape.
+   * Computes per-column nullability for one statement block: [block] is the `pg_rewrite.ev_action`
+   * text of a temporary view, the `pg_proc.prosqlbody` text of a temporary probe function, or a
+   * CTE body extracted from either; all share the same post-parse-analysis `{QUERY ...}` node shape.
    *
-   * Reads [PgNodeTreeParser.resultProjection]'s entries: the `RETURNING` projection of a topmost
+   * Reads [PgNodeTreeParser.resultProjection]'s entries: the `RETURNING` projection of an
    * `INSERT`/`UPDATE`/`DELETE`/`MERGE ... RETURNING`, otherwise the `:targetList` of every plain
    * `SELECT`, including one that reaches this function only because it CONTAINS a data-modifying CTE.
+   *
+   * @param enclosingCtes CTE bodies visible via `:ctelevelsup` greater than `0` relative to [block].
+   * @param mergeSql statement text `EXPLAIN` runs to resolve [block] when it is itself a `MERGE`.
+   *   `null` leaves such a `MERGE` unresolvable.
+   * @param trustAssignedExpressions `false` blocks the `:targetList`-to-`:returningList`
+   *   substitution below.
+   * @param directCteMergeSql statement text `EXPLAIN` runs to resolve a `MERGE` declared in [block]'s
+   *   own `:cteList`. `null` leaves such a `MERGE` unresolvable. Only the outermost statement can
+   *   declare one, since PostgreSQL rejects a data-modifying CTE anywhere else.
+   * @return one nullable flag per result column, or `null` when [block] is a `MERGE` whose absent
+   *   relations could not be resolved. An empty list means [block] has no result columns.
    */
-  private fun analyzeNodeTree(
-    nodeTree: String,
-    @Language("PostgreSQL") sql: String,
-    trustAssignedExpressions: Boolean = true,
-    mergeAbsentVarnos: Map<Int, Boolean> = emptyMap(),
-  ): List<Boolean> {
-    val scope =
-      buildQueryBlockScope(
-        nodeTree,
-        emptyMap(),
-        sql = sql,
-        depth = SUBLINK_ANALYSIS_DEPTH_BUDGET,
-        mergeAbsentVarnos = mergeAbsentVarnos,
-      )
+  private fun analyzeStatementBlock(
+    block: String,
+    enclosingCtes: Map<String, List<Boolean>>,
+    @Language("PostgreSQL") mergeSql: String?,
+    trustAssignedExpressions: Boolean,
+    @Language("PostgreSQL") directCteMergeSql: String? = null,
+  ): List<Boolean>? {
+    val rangeTable = nodeTreeParser.parseRangeTableEntries(block).baseRelations()
+    val mergeAbsent = mergeAbsentVarnos(connection, nodeTreeParser, block, rangeTable, mergeSql).byVarnoOrNull()
+      ?: return null
+    val scope = buildQueryBlockScope(
+      block,
+      enclosingCtes,
+      depth = SUBLINK_ANALYSIS_DEPTH_BUDGET,
+      mergeAbsentVarnos = mergeAbsent,
+      ownCtes = resolveCteBodies(block, directCteMergeSql),
+    )
     // A non-zero :resultRelation means this is an INSERT/UPDATE/DELETE/MERGE, not a SELECT. Its
     // :targetList holds the value expressions being written to each explicitly-assigned column of
     // the target relation (keyed by :resno = the column's attribute number). A :returningList Var
@@ -293,7 +298,7 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
       // defensively treated as "substitution unsafe".
       val targetRelid = scope.rangeTable[scope.resultRelationVarno]
       if (targetRelid != null && isSubstitutionSafeForRelation(connection, targetRelid)) {
-        nodeTreeParser.parseTargetList(nodeTree).associate { it.resultNumber to it.expression }
+        nodeTreeParser.parseTargetList(block).associate { it.resultNumber to it.expression }
       } else {
         emptyMap()
       }
@@ -303,7 +308,7 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
     }
     val analyzer = buildAnalyzer(scope, depth = SUBLINK_ANALYSIS_DEPTH_BUDGET)
     // See PgNodeTreeParser.resultProjection for why :returningList is checked before :targetList.
-    val projection = nodeTreeParser.resultProjection(nodeTree)
+    val projection = nodeTreeParser.resultProjection(block)
     if (projection.fromReturningList) {
       // A separate analyzer whose isSourceColumnNotNull substitutes a Var referencing
       // (resultRelationVarno, resno) with the assigned expression's own nullability — evaluated by
@@ -329,7 +334,7 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
         }
       return projection.entries.map { entry -> !returningAnalyzer.isNonNull(entry.expression) }
     }
-    return analyzer.extractColumnNullability(nodeTree)
+    return analyzer.extractColumnNullability(block)
   }
 
   /**
@@ -360,7 +365,7 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
    *   (no `_RETURN` rule). That alignment holds because a view's non-junk target-list resnos are always
    *   contiguous `1..N`: there is no `ALTER VIEW DROP COLUMN`, `CREATE OR REPLACE VIEW` can only
    *   append, and a resjunk entry (an `ORDER BY`/`GROUP BY` expression not in the SELECT list) is
-   *   always appended after every real column. [alignViewColumnNullability] guards this breaking on a
+   *   always appended after every real column. [alignedViewColumnNullability] guards this breaking on a
    *   future PostgreSQL version anyway.
    */
   internal fun resolveViewColumnNullability(relid: Int): List<Boolean>? {
@@ -391,7 +396,7 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
       // previouslyResolved's self-reference entry is never consulted here.
       analyzeSetOperationBranches(nodeTree, emptyMap(), "__norm_view_relid_$relid")
     } else {
-      analyzeViewNodeTree(nodeTree)
+      analyzeStatementBlock(nodeTree, emptyMap(), mergeSql = null, trustAssignedExpressions = true)
     }
   } catch (_: SQLException) {
     null
@@ -401,28 +406,10 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
   private fun columnCountFor(relid: Int): Int = catalog.columnCountByRelid[relid] ?: 0
 
   /**
-   * Aligns [nullability] — one flag per non-junk target-list entry, in resno order — onto exactly
-   * [expectedColumnCount] entries, falling back to nullable for every column when the two disagree or
-   * when [nullability] is `null` (the analysis could not answer at all).
-   *
-   * `internal`, not `private`, purely so a unit test can drive it with a synthetic mismatch.
-   */
-  internal fun alignViewColumnNullability(nullability: List<Boolean>?, expectedColumnCount: Int): List<Boolean> =
-    alignedViewColumnNullability(nullability, expectedColumnCount)
-
-  /**
    * `true` when [relid] has an entry in [viewColumnNullabilityMemo]. Lets a test detect a tainted answer that leaked
    * there when its value matches the untainted one.
    */
   internal fun isRelidMemoized(relid: Int): Boolean = viewColumnNullabilityMemo.containsKey(relid)
-
-  /**
-   * Evaluates [nodeTree] — a view's own `pg_rewrite.ev_action` `_RETURN` rule text — through the same
-   * [analyzeNodeTree] machinery an ordinary query uses. A view's defining query is always a plain `SELECT` with no `?`
-   * placeholders, so [analyzeNodeTree]'s `trustAssignedExpressions`/`mergeAbsentVarnos` defaults
-   * apply.
-   */
-  internal fun analyzeViewNodeTree(nodeTree: String): List<Boolean> = analyzeNodeTree(nodeTree, sql = "")
 
   /**
    * Fetches [relid]'s `_RETURN` rule text (`pg_rewrite.ev_action`, the query PostgreSQL runs when
@@ -516,7 +503,7 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
   ): Boolean {
     if (depth <= 0) return false
     if (nodeTreeParser.hasSetOperations(subselectBlock)) return false
-    val nullability = analyzeQueryBlockNullability(subselectBlock, resolvedCtes, sql = "", depth = depth - 1)
+    val nullability = analyzeQueryBlockNullability(subselectBlock, resolvedCtes, depth = depth - 1)
     return nullability.size == 1 && !nullability[0]
   }
 
@@ -543,45 +530,34 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
    * inside a nested subquery's own `:rtable`): a CTE's declaration scope is [nodeTree]'s level
    * regardless of which nesting level actually references it.
    */
-  private fun resolveCteBodies(nodeTree: String, @Language("PostgreSQL") sql: String): Map<String, List<Boolean>> {
+  private fun resolveCteBodies(
+    nodeTree: String,
+    @Language("PostgreSQL") mergeSql: String?,
+  ): Map<String, List<Boolean>> {
     val cteDefinitions = nodeTreeParser.parseCteList(nodeTree)
     if (cteDefinitions.isEmpty()) return emptyMap()
     val resolvedCtes = mutableMapOf<String, List<Boolean>>()
     for (cte in cteDefinitions) {
-      val nullabilities = analyzeCteBodyNullability(cte, resolvedCtes, sql = sql) ?: continue
+      val nullabilities = analyzeCteBodyNullability(cte, resolvedCtes, mergeSql) ?: continue
       resolvedCtes[cte.name] = nullabilities
     }
     return resolvedCtes
   }
 
   /**
-   * @param sql Passed through unchanged so a `MERGE` nested in [cte]'s own body can be resolved
+   * @param mergeSql Passed through unchanged so a `MERGE` as [cte]'s own body can be resolved
    *   via the same `EXPLAIN` call, keyed by its own target/source relation names.
    */
   private fun analyzeCteBodyNullability(
     cte: NodeTreeCteDefinition,
     previouslyResolved: Map<String, List<Boolean>>,
-    @Language("PostgreSQL") sql: String,
+    @Language("PostgreSQL") mergeSql: String?,
   ): List<Boolean>? {
     if (nodeTreeParser.hasSetOperations(cte.queryBlock)) {
       return analyzeSetOperationBranches(cte.queryBlock, previouslyResolved, cte.name)
     }
-    val cteRangeTable = nodeTreeParser.parseRangeTableEntries(cte.queryBlock).baseRelations()
-    val mergeAbsent = when (
-      val mergeAbsence = mergeAbsentVarnos(connection, nodeTreeParser, cte.queryBlock, cteRangeTable, sql)
-    ) {
-      MergeAbsence.Unresolvable -> return null
-      MergeAbsence.NotApplicable -> emptyMap()
-      is MergeAbsence.Resolved -> mergeAbsence.byVarno
-    }
-    val analyzer = buildCteBodyAnalyzer(cte.queryBlock, previouslyResolved, sql = sql, mergeAbsentVarnos = mergeAbsent)
-    // See PgNodeTreeParser.resultProjection for why :returningList is checked before :targetList.
-    val projection = nodeTreeParser.resultProjection(cte.queryBlock)
-    if (projection.fromReturningList) {
-      return projection.entries.map { entry -> !analyzer.isNonNull(entry.expression) }
-    }
-    val result = analyzer.extractColumnNullability(cte.queryBlock)
-    return result.ifEmpty { null }
+    return analyzeStatementBlock(cte.queryBlock, previouslyResolved, mergeSql, trustAssignedExpressions = false)
+      ?.ifEmpty { null }
   }
 
   /**
@@ -616,7 +592,7 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
     // The seed (first) branch of a recursive CTE structurally cannot reference the CTE itself, so
     // its nullability never depends on the fixpoint loop below and is computed exactly once.
     val seedBlock = subqueryBranches.first()
-    val seedAnalyzer = buildCteBodyAnalyzer(seedBlock, previouslyResolved, sql = "")
+    val seedAnalyzer = buildCteBodyAnalyzer(seedBlock, previouslyResolved)
     val seedResult = seedAnalyzer.extractColumnNullability(seedBlock)
     if (seedResult.isEmpty()) return null
 
@@ -635,7 +611,7 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
       val resolvedWithSelfReference = previouslyResolved + (cteName to combined)
       val branchResults = mutableListOf(seedResult)
       for (branchBlock in otherBranches) {
-        val branchAnalyzer = buildCteBodyAnalyzer(branchBlock, resolvedWithSelfReference, sql = "")
+        val branchAnalyzer = buildCteBodyAnalyzer(branchBlock, resolvedWithSelfReference)
         val result = branchAnalyzer.extractColumnNullability(branchBlock)
         // An empty result means this branch's own nullability could not be determined at all — not
         // "this branch has zero columns" (impossible; every branch of a set operation has the same
@@ -655,7 +631,7 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
 
   /**
    * Resolves everything [QueryBlockScope.isSourceColumnNotNull] needs to answer a `Var` reference
-   * inside [queryBlock] — the source-column-resolution chain [analyzeNodeTree],
+   * inside [queryBlock] — the source-column-resolution chain [analyzeStatementBlock],
    * [buildCteBodyAnalyzer], and [analyzeQueryBlockNullability] all build against.
    *
    * `:ctelevelsup 0` means [queryBlock] declares that CTE reference's own CTE, possibly shadowing a
@@ -667,20 +643,20 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
    *   [queryBlock] — declared in whichever scope encloses it, never [queryBlock]'s own nested `WITH`
    *   clause. Empty for [queryBlock]'s outermost statement, which has no enclosing scope to point
    *   past.
-   * @param sql statement text that `EXPLAIN` runs to resolve a `MERGE` in [queryBlock]'s own `WITH`
-   *   clause. An empty string makes that `EXPLAIN` fail, leaving the `MERGE` CTE's columns nullable.
    * @param depth The [subLinkSubqueryColumnNotNull] recursion budget threaded, not refilled,
    *   through a recursive hop into a nested query block.
    * @param mergeAbsentVarnos [queryBlock]'s own varno-to-canBeAbsent map when [queryBlock] itself is
    *   a `MERGE` — empty for every query block that cannot itself be one (a `SELECT`'s `FROM`
    *   subquery, a `SubLink`'s subselect, or a set-operation branch).
+   * @param ownCtes CTE bodies declared in [queryBlock]'s own `:cteList`. The default resolves them
+   *   without statement text, which is correct for a block that cannot declare a data-modifying CTE.
    */
   private fun buildQueryBlockScope(
     queryBlock: String,
     enclosingCtes: Map<String, List<Boolean>>,
-    @Language("PostgreSQL") sql: String,
     depth: Int,
     mergeAbsentVarnos: Map<Int, Boolean> = emptyMap(),
+    ownCtes: Map<String, List<Boolean>> = resolveCteBodies(queryBlock, null),
   ): QueryBlockScope {
     val rangeTableEntries = nodeTreeParser.parseRangeTableEntries(queryBlock)
     val rangeTable = rangeTableEntries.baseRelations()
@@ -690,8 +666,7 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
     } else {
       rangeTableEntries.groupRteMap(nodeTreeParser)
     }
-    val ownCtes = resolveCteBodies(queryBlock, sql = sql)
-    val subqueryColumnNotNull = buildSubqueryColumnNotNull(queryBlock, ownCtes, sql = sql, depth = depth)
+    val subqueryColumnNotNull = buildSubqueryColumnNotNull(queryBlock, ownCtes, depth = depth)
     val cteReferences = rangeTableEntries.cteReferences()
     val resultRelationVarno = nodeTreeParser.parseResultRelation(queryBlock)
     val qualProvenVars = if (!hasGroupingSets && resultRelationVarno == 0) {
@@ -715,24 +690,11 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
     )
   }
 
-  /**
-   * @param mergeAbsentVarnos [queryBlock]'s own varno-to-canBeAbsent map when [queryBlock] itself
-   *   is a `MERGE` (resolved by [analyzeCteBodyNullability] before ever calling this method),
-   *   empty otherwise.
-   */
   private fun buildCteBodyAnalyzer(
     queryBlock: String,
     previouslyResolved: Map<String, List<Boolean>>,
-    @Language("PostgreSQL") sql: String,
-    mergeAbsentVarnos: Map<Int, Boolean> = emptyMap(),
   ): NodeTreeNullabilityAnalyzer = buildAnalyzer(
-    buildQueryBlockScope(
-      queryBlock,
-      previouslyResolved,
-      sql = sql,
-      depth = SUBLINK_ANALYSIS_DEPTH_BUDGET,
-      mergeAbsentVarnos = mergeAbsentVarnos,
-    ),
+    buildQueryBlockScope(queryBlock, previouslyResolved, depth = SUBLINK_ANALYSIS_DEPTH_BUDGET),
     depth = SUBLINK_ANALYSIS_DEPTH_BUDGET,
   )
 
@@ -760,7 +722,6 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
   private fun buildSubqueryColumnNotNull(
     nodeTree: String,
     resolvedCtes: Map<String, List<Boolean>>,
-    @Language("PostgreSQL") sql: String,
     depth: Int,
   ): Map<Pair<Int, Int>, Boolean> {
     // Set-operation queries (UNION ALL, INTERSECT, EXCEPT) store their branches as rtekind=1
@@ -772,8 +733,7 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
     if (subqueryRangeTable.isEmpty()) return emptyMap()
     return buildMap {
       for ((outerVarno, subqueryBlock) in subqueryRangeTable) {
-        val subNullabilities =
-          analyzeQueryBlockNullability(subqueryBlock, resolvedCtes, sql = sql, depth = depth)
+        val subNullabilities = analyzeQueryBlockNullability(subqueryBlock, resolvedCtes, depth = depth)
         subNullabilities.forEachIndexed { columnIndex, nullable ->
           // columnIndex is 0-based; varattno is 1-based
           put(outerVarno to (columnIndex + 1), !nullable)
@@ -798,9 +758,7 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
   private fun analyzeQueryBlockNullability(
     queryBlock: String,
     resolvedCtes: Map<String, List<Boolean>>,
-    @Language("PostgreSQL") sql: String,
     depth: Int,
-  ): List<Boolean> =
-    buildAnalyzer(buildQueryBlockScope(queryBlock, resolvedCtes, sql = sql, depth = depth), depth = depth)
-      .extractColumnNullability(queryBlock)
+  ): List<Boolean> = buildAnalyzer(buildQueryBlockScope(queryBlock, resolvedCtes, depth = depth), depth = depth)
+    .extractColumnNullability(queryBlock)
 }

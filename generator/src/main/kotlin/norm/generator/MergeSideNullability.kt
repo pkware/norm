@@ -200,6 +200,16 @@ internal sealed interface MergeAbsence {
    * guessing at a partial answer.
    */
   object Unresolvable : MergeAbsence
+
+  /**
+   * The varno-to-absence map to analyze against: empty for [NotApplicable], [Resolved.byVarno] for
+   * [Resolved], and `null` for [Unresolvable].
+   */
+  fun byVarnoOrNull(): Map<Int, Boolean>? = when (this) {
+    NotApplicable -> emptyMap()
+    is Resolved -> byVarno
+    Unresolvable -> null
+  }
 }
 
 /**
@@ -216,7 +226,8 @@ internal sealed interface MergeAbsence {
  * @param sql the EXACT (already sentinel-substituted) statement text to run `EXPLAIN` against —
  *   the whole top-level statement, including any leading `WITH` clause, so a `MERGE` nested
  *   inside a CTE resolves through the same call as a top-level one, keyed by its own
- *   target/source relation names
+ *   target/source relation names. `null` when there is no such text, which makes a `MERGE` whose
+ *   `RETURNING` list needs `EXPLAIN` [MergeAbsence.Unresolvable].
  * @return [MergeAbsence.NotApplicable], [MergeAbsence.Resolved], or [MergeAbsence.Unresolvable] —
  *   see each variant's own KDoc for exactly when it applies
  */
@@ -225,7 +236,7 @@ internal fun mergeAbsentVarnos(
   nodeTreeParser: PgNodeTreeParser,
   nodeTree: String,
   rangeTable: Map<Int, Int>,
-  @Language("PostgreSQL") sql: String,
+  @Language("PostgreSQL") sql: String?,
 ): MergeAbsence {
   if (nodeTreeParser.parseCommandType(nodeTree) != CommandType.MERGE) {
     return MergeAbsence.NotApplicable
@@ -237,7 +248,7 @@ internal fun mergeAbsentVarnos(
   // or a subquery) can never be resolved below, but that must not block a RETURNING list that
   // never depended on knowing which side of that join is nullable.
   val returningEntries = nodeTreeParser.parseReturningList(nodeTree)
-  if (returningEntries.none { NodeTreeNullabilityAnalyzer.containsVarOutsideRelation(it.expression, targetVarno) }) {
+  if (returningEntries.none { containsVarOutsideRelation(it.expression, targetVarno) }) {
     return MergeAbsence.NotApplicable
   }
   val targetRelid = rangeTable[targetVarno] ?: return MergeAbsence.Unresolvable
@@ -252,7 +263,8 @@ internal fun mergeAbsentVarnos(
   val targetName = resolveTableName(connection, targetRelid) ?: return MergeAbsence.Unresolvable
   val sourceNames = mergeSourceRelationNameCandidates(connection, nodeTreeParser, nodeTree, sourceEntry)
     ?: return MergeAbsence.Unresolvable
-  val mapping = explainMergeSideNullability(connection, sql, targetName, sourceNames)
+  val explainSql = sql ?: return MergeAbsence.Unresolvable
+  val mapping = explainMergeSideNullability(connection, explainSql, targetName, sourceNames)
     ?: return MergeAbsence.Unresolvable
   return MergeAbsence.Resolved(
     buildMap {
@@ -260,6 +272,34 @@ internal fun mergeAbsentVarnos(
       put(sourceVarno, mapping.sourceCanBeAbsent)
     },
   )
+}
+
+/**
+ * `true` if [expression] contains an ordinary `Var` (`returningType == 0` — i.e. not an `OLD`
+ * or `NEW` reference, which carry their own independent, already-safe handling) whose `varno`
+ * is anything other than [relationVarno].
+ *
+ * A `RETURNING` that only reads the target relation's own columns (always present, whichever
+ * `WHEN` clause matched) or `OLD`/`NEW` references never needs a `MERGE`'s per-relation
+ * match-optionality resolved via `EXPLAIN` at all. Every non-`Var` branch delegates to
+ * [PgNodeExpression.children], so no variant can silently keep a child unwalked — e.g. a
+ * `RETURNING JSON_QUERY(source.column, ...)` is still walked into.
+ *
+ * @param depth remaining recursion budget; exhausting it answers `true` (needs resolving),
+ *   the same conservative answer every walk bounded by [MAX_EXPRESSION_DEPTH] gives.
+ */
+private fun containsVarOutsideRelation(
+  expression: PgNodeExpression,
+  relationVarno: Int,
+  depth: Int = MAX_EXPRESSION_DEPTH,
+): Boolean {
+  if (depth <= 0) return true
+  val recurse = { childExpression: PgNodeExpression ->
+    containsVarOutsideRelation(childExpression, relationVarno, depth - 1)
+  }
+  if (expression !is PgNodeExpression.Var) return expression.children.any(recurse)
+  return expression.returningType == PgNodeExpression.VAR_RETURNING_TYPE_NORMAL &&
+    expression.varno != relationVarno
 }
 
 /**
