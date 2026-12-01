@@ -17,9 +17,11 @@ class GroupingSetNullExtensionTest {
     isNonNullIffFirstArgumentNonNull: (Int) -> Boolean = { false },
     isFoldableToConst: (Int) -> Boolean = { false },
   ) = GroupingSetNullExtension(
-    isAlwaysNonNull = isAlwaysNonNull,
-    isNonNullIffFirstArgumentNonNull = isNonNullIffFirstArgumentNonNull,
-    isFoldableToConst = isFoldableToConst,
+    StubFunctionNullabilityFacts(
+      alwaysNonNull = isAlwaysNonNull,
+      nonNullIffFirstArgumentNonNull = isNonNullIffFirstArgumentNonNull,
+      foldableToConst = isFoldableToConst,
+    ),
   )
 
   /**

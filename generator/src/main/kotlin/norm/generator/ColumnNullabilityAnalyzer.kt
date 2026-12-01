@@ -94,6 +94,8 @@ private fun isProvenByQuals(
  * @property resultRelationVarno the query block's own `:resultRelation` varno, `0` for a plain
  *   `SELECT`.
  * @property isColumnNotNull `true` when base-table or view column `(relid, attnum)` is never `null`.
+ * @property depth how many more levels of nested `SubLink` an analyzer built for this query block may
+ *   resolve.
  */
 private class QueryBlockScope(
   val rangeTable: Map<Int, Int>,
@@ -108,6 +110,7 @@ private class QueryBlockScope(
   val forceNewNullable: Boolean,
   val resultRelationVarno: Int,
   val isColumnNotNull: (Pair<Int, Int>) -> Boolean,
+  val depth: Int,
 ) {
   /**
    * The source-column-resolution chain every query block shape resolves a `Var` through: a
@@ -303,10 +306,7 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
         emptyMap()
       }
     }
-    val plainIsSourceColumnNotNull = { varno: Int, varattno: Int ->
-      scope.isSourceColumnNotNull(varno, varattno)
-    }
-    val analyzer = buildAnalyzer(scope, depth = SUBLINK_ANALYSIS_DEPTH_BUDGET)
+    val analyzer = buildAnalyzer(scope)
     // See PgNodeTreeParser.resultProjection for why :returningList is checked before :targetList.
     val projection = nodeTreeParser.resultProjection(block)
     if (projection.fromReturningList) {
@@ -318,20 +318,14 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
       // the statement never assigns (no entry in targetListByResno) falls through to the identical
       // plain catalog/qual/subquery/CTE resolution [analyzer] itself uses, which is correct for
       // that column's pass-through (unmodified) value.
-      val returningAnalyzer =
-        buildAnalyzer(
-          hasGroupingSets = false,
-          forceNewNullable = scope.forceNewNullable,
-          depth = SUBLINK_ANALYSIS_DEPTH_BUDGET,
-          resolvedCtes = scope.ownCtes,
-        ) { varno, varattno ->
-          val assignedExpression = if (varno == scope.resultRelationVarno) targetListByResno[varattno] else null
-          if (assignedExpression != null) {
-            analyzer.isNonNull(assignedExpression)
-          } else {
-            plainIsSourceColumnNotNull(varno, varattno)
-          }
+      val returningAnalyzer = buildAnalyzer(scope) { varno, varattno ->
+        val assignedExpression = if (varno == scope.resultRelationVarno) targetListByResno[varattno] else null
+        if (assignedExpression != null) {
+          analyzer.isNonNull(assignedExpression)
+        } else {
+          scope.isSourceColumnNotNull(varno, varattno)
         }
+      }
       return projection.entries.map { entry -> !returningAnalyzer.isNonNull(entry.expression) }
     }
     return analyzer.extractColumnNullability(block)
@@ -439,48 +433,22 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
   }
 
   /**
-   * Creates a [NodeTreeNullabilityAnalyzer] pre-configured with [catalog]'s lookups. All
-   * constructor arguments except [isSourceColumnNotNull] are identical across every call site in
-   * this class; callers only need to supply the source-column resolution strategy, which varies by
-   * context (outer query, CTE body, subquery).
+   * Creates a [NodeTreeNullabilityAnalyzer] for [scope]'s own query block, backed by [catalog].
    *
-   * @param depth how many more levels of nested `SubLink` this analyzer may resolve. Only
-   *   [subLinkSubqueryColumnNotNull] decrements it; the top-level statement and each CTE body start
-   *   at [SUBLINK_ANALYSIS_DEPTH_BUDGET].
-   * @param resolvedCtes CTE bodies declared in this analyzer's own query block. A `SubLink`
-   *   subselect resolves its `:ctelevelsup 1` references against them, so passing an enclosing
-   *   block's CTEs resolves those references against the wrong body.
+   * @param isSourceColumnNotNull how a `Var` resolves to a source column's not-null answer. Defaults
+   *   to [scope]'s own fallback chain.
    */
   private fun buildAnalyzer(
-    hasGroupingSets: Boolean,
-    forceNewNullable: Boolean,
-    depth: Int,
-    resolvedCtes: Map<String, List<Boolean>>,
-    isSourceColumnNotNull: (varno: Int, varattno: Int) -> Boolean,
+    scope: QueryBlockScope,
+    isSourceColumnNotNull: (varno: Int, varattno: Int) -> Boolean = scope::isSourceColumnNotNull,
   ): NodeTreeNullabilityAnalyzer = NodeTreeNullabilityAnalyzer(
-    isStrict = catalog.isStrictFunction,
-    hasNonNullInitialValue = { oid -> catalog.aggregateHasNonNullInitialValue[oid] == true },
+    functionFacts = catalog,
     isSourceColumnNotNull = isSourceColumnNotNull,
-    isOuterJoinNullable = { nullingRelations -> nullingRelations.isNotEmpty() },
-    isAlwaysNonNull = { oid -> oid in catalog.alwaysNonNullFunctionOids },
-    isNeverNullForNonNullInput = { oid -> oid in catalog.neverNullForNonNullInputOids },
-    isLagLeadWithDefault = { oid -> oid in catalog.lagLeadWithDefaultOids },
-    isFoldableToConst = { oid -> oid in catalog.immutableFunctionOids },
-    isNonNullIffFirstArgumentNonNull = { oid -> oid in catalog.nonNullIffFirstArgumentNonNullFunctionOids },
     isSubLinkSubqueryColumnNotNull = { subselectBlock ->
-      subLinkSubqueryColumnNotNull(subselectBlock, resolvedCtes, depth = depth)
+      subLinkSubqueryColumnNotNull(subselectBlock, scope.ownCtes, depth = scope.depth)
     },
-    hasGroupingSets = hasGroupingSets,
-    forceNewNullable = forceNewNullable,
-  )
-
-  /** Builds the analyzer for [scope]'s own query block. */
-  private fun buildAnalyzer(scope: QueryBlockScope, depth: Int): NodeTreeNullabilityAnalyzer = buildAnalyzer(
     hasGroupingSets = scope.hasGroupingSets,
     forceNewNullable = scope.forceNewNullable,
-    depth = depth,
-    resolvedCtes = scope.ownCtes,
-    isSourceColumnNotNull = { varno, varattno -> scope.isSourceColumnNotNull(varno, varattno) },
   )
 
   /**
@@ -670,7 +638,7 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
     val cteReferences = rangeTableEntries.cteReferences()
     val resultRelationVarno = nodeTreeParser.parseResultRelation(queryBlock)
     val qualProvenVars = if (!hasGroupingSets && resultRelationVarno == 0) {
-      NodeTreeNullabilityAnalyzer.qualProvenNonNullVars(queryBlock, catalog.isStrictFunction)
+      NodeTreeNullabilityAnalyzer.qualProvenNonNullVars(queryBlock, catalog::isStrict)
     } else {
       emptySet()
     }
@@ -687,6 +655,7 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
       forceNewNullable = forcesNewNullable(queryBlock),
       resultRelationVarno = resultRelationVarno,
       isColumnNotNull = ::isColumnNotNull,
+      depth = depth,
     )
   }
 
@@ -695,7 +664,6 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
     previouslyResolved: Map<String, List<Boolean>>,
   ): NodeTreeNullabilityAnalyzer = buildAnalyzer(
     buildQueryBlockScope(queryBlock, previouslyResolved, depth = SUBLINK_ANALYSIS_DEPTH_BUDGET),
-    depth = SUBLINK_ANALYSIS_DEPTH_BUDGET,
   )
 
   /**
@@ -759,6 +727,6 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
     queryBlock: String,
     resolvedCtes: Map<String, List<Boolean>>,
     depth: Int,
-  ): List<Boolean> = buildAnalyzer(buildQueryBlockScope(queryBlock, resolvedCtes, depth = depth), depth = depth)
+  ): List<Boolean> = buildAnalyzer(buildQueryBlockScope(queryBlock, resolvedCtes, depth = depth))
     .extractColumnNullability(queryBlock)
 }

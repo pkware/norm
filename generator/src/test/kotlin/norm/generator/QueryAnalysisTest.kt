@@ -3910,7 +3910,7 @@ class QueryAnalysisTest {
       // b.val is declared NOT NULL, but the LEFT JOIN null-extends it at runtime for an "a" row
       // with no matching "b" row. `PgNodeTreeParser.parseVar`'s `:varnullingrels` field carries
       // exactly this per-column outer-join fact from PostgreSQL's own planner
-      // (`NodeTreeNullabilityAnalyzer`'s `isOuterJoinNullable` check), so the RETURNING Var for
+      // (`NodeTreeNullabilityAnalyzer`'s `nullingRelations` check), so the RETURNING Var for
       // "v" is correctly reported nullable regardless of b.val's own catalog constraint.
       // Inserting an "a" row with no matching "b" row: the query returns v = NULL.
       val query = analyzeWithSchema(
@@ -5414,10 +5414,9 @@ class QueryAnalysisTest {
     @Test
     fun `an ANY sublink inside a CTE body resolves a shadowing local WITH, not the outer sibling`() {
       // Same ctelevelsup hazard as the direct-reference test above, but reached through a SubLink
-      // inside b's own body — `buildAnalyzer`'s
-      // `resolvedCtes` parameter is threaded from `QueryBlockScope.ownCtes` specifically so a
-      // `SubLink`'s own subselect resolves against the query block's own nested `WITH`, not an
-      // outer sibling of the same name. PostgreSQL 18: returns null once w has a NULL row and t.a
+      // inside b's own body — `buildAnalyzer` takes `QueryBlockScope.ownCtes` for a
+      // `SubLink`'s own subselect, so it resolves against the query block's own nested `WITH`, not
+      // an outer sibling of the same name. PostgreSQL 18: returns null once w has a NULL row and t.a
       // matches no non-null row of b's own local sib.
       val query = analyzeWithSchema(
         """
@@ -9688,10 +9687,8 @@ class QueryAnalysisTest {
     @Test
     fun `recursion depth guard returns false at depth 0`() {
       val analyzer = NodeTreeNullabilityAnalyzer(
-        isStrict = { false },
-        hasNonNullInitialValue = { false },
+        functionFacts = StubFunctionNullabilityFacts(),
         isSourceColumnNotNull = { _, _ -> true },
-        isOuterJoinNullable = { false },
       )
       assertThat(analyzer.isNonNull(PgNodeExpression.Const(isNull = false), depth = 0)).isFalse()
     }
@@ -9708,11 +9705,8 @@ class QueryAnalysisTest {
       // regardless of that (an array container is never NULL merely because an element is),
       // so if this leg were reached the NULL element would be invisible.
       val analyzer = NodeTreeNullabilityAnalyzer(
-        isStrict = { true },
-        hasNonNullInitialValue = { false },
+        functionFacts = StubFunctionNullabilityFacts(strict = { true }, neverNullForNonNullInput = { true }),
         isSourceColumnNotNull = { _, _ -> true },
-        isOuterJoinNullable = { false },
-        isNeverNullForNonNullInput = { true },
       )
       val variadicCall = PgNodeExpression.FuncExpr(
         functionOid = 1,

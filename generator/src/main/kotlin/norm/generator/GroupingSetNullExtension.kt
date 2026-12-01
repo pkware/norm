@@ -6,20 +6,9 @@ package norm.generator
  * computed value with `NULL` for a row belonging to a grouping set that omits it. Its answers are
  * meaningful only for a query block that uses GROUPING SETS, CUBE, or ROLLUP.
  *
- * @property isAlwaysNonNull Returns `true` for function OIDs that never return `null` for any
- *   combination of argument values, including when every argument is `null`, in the ordinary
- *   (non-`VARIADIC`) calling form.
- * @property isNonNullIffFirstArgumentNonNull Returns `true` for function OIDs that are non-null if and
- *   only if their first argument is non-null, regardless of any other argument's nullability, in
- *   the ordinary (non-`VARIADIC`) calling form.
- * @property isFoldableToConst Returns `true` for function/operator OIDs that are IMMUTABLE and not
- *   set-returning (`pg_proc.provolatile = 'i' AND NOT proretset`).
+ * @property functionFacts catalog facts keyed by `pg_proc` OID.
  */
-internal class GroupingSetNullExtension(
-  private val isAlwaysNonNull: (Int) -> Boolean,
-  private val isNonNullIffFirstArgumentNonNull: (Int) -> Boolean,
-  private val isFoldableToConst: (Int) -> Boolean,
-) {
+internal class GroupingSetNullExtension(private val functionFacts: FunctionNullabilityFacts) {
 
   /**
    * Returns the expressions of every [entries] item whose own [TargetEntry.sortGroupRef] is a
@@ -96,19 +85,20 @@ internal class GroupingSetNullExtension(
    * real function call and does not inherit that exemption.
    *
    * Beyond those two, an expression is safe if it [foldsToConst]; or is a non-`VARIADIC`
-   * [PgNodeExpression.FuncExpr] whose function [isAlwaysNonNull] (its own result cannot be forced
-   * `null` by null-extending one of its arguments — e.g. `concat(a, '-')` stays `'-'`, never
-   * `null`, when `a` alone, not the whole call, is the grouping key, PostgreSQL 16-18; this does not
-   * apply to a `VARIADIC` call, since `concat(VARIADIC arr)` is `null` when `arr` itself is `null`,
-   * also PostgreSQL 16-18); or a `WindowFunc` whose every child is itself safe (a window function
-   * can never itself be a grouping key, but its arguments run over already-grouped, potentially
-   * null-extended rows — `first_value(b) OVER (...)` is genuinely nullable); or, for everything else
-   * including a bare `Var`, iff the expression's parsed descendants include at least one
-   * `Aggref`/`GroupingFunc`/`WindowFunc` and every parsed child is itself safe. A bare `Var` has no
-   * descendants, so it is never safe under this last rule. [isNonNullIffFirstArgumentNonNull] gets
-   * its own conditional leg — safe iff its first argument is itself safe, since a `concat_ws`
-   * separator can independently be a grouping key. [immuneByNoGroupingKeyMatch] is a structurally
-   * different leg, for constructs with no per-node-kind rule at all, e.g. `now()`.
+   * [PgNodeExpression.FuncExpr] whose function [FunctionNullabilityFacts.isAlwaysNonNull] (its own
+   * result cannot be forced `null` by null-extending one of its arguments — e.g. `concat(a, '-')`
+   * stays `'-'`, never `null`, when `a` alone, not the whole call, is the grouping key, PostgreSQL
+   * 16-18; this does not apply to a `VARIADIC` call, since `concat(VARIADIC arr)` is `null` when
+   * `arr` itself is `null`, also PostgreSQL 16-18); or a `WindowFunc` whose every child is itself
+   * safe (a window function can never itself be a grouping key, but its arguments run over
+   * already-grouped, potentially null-extended rows — `first_value(b) OVER (...)` is genuinely
+   * nullable); or, for everything else including a bare `Var`, iff the expression's parsed
+   * descendants include at least one `Aggref`/`GroupingFunc`/`WindowFunc` and every parsed child is
+   * itself safe. A bare `Var` has no descendants, so it is never safe under this last rule.
+   * [FunctionNullabilityFacts.isNonNullIffFirstArgumentNonNull] gets its own conditional leg — safe
+   * iff its first argument is itself safe, since a `concat_ws` separator can independently be a
+   * grouping key. [immuneByNoGroupingKeyMatch] is a structurally different leg, for constructs with
+   * no per-node-kind rule at all, e.g. `now()`.
    *
    * This walk is only sound for a [PgNodeExpression] subtype whose parsed representation retains
    * every child the underlying Postgres node actually has. [PgNodeExpression.JsonExpr] and
@@ -142,7 +132,10 @@ internal class GroupingSetNullExtension(
     if (depth <= 0) return false
     if (expression in groupingKeyExpressions) return false
     if (foldsToConst(expression, depth)) return true
-    if (expression is PgNodeExpression.FuncExpr && !expression.isVariadic && isAlwaysNonNull(expression.functionOid)) {
+    if (expression is PgNodeExpression.FuncExpr &&
+      !expression.isVariadic &&
+      functionFacts.isAlwaysNonNull(expression.functionOid)
+    ) {
       return true
     }
     if (immuneByNoGroupingKeyMatch(expression, groupingKeyExpressions, depth)) return true
@@ -160,7 +153,7 @@ internal class GroupingSetNullExtension(
           isDominatedWithSafeChildren(expression, groupingKeyExpressions, depth)
 
       is PgNodeExpression.FuncExpr ->
-        if (!expression.isVariadic && isNonNullIffFirstArgumentNonNull(expression.functionOid)) {
+        if (!expression.isVariadic && functionFacts.isNonNullIffFirstArgumentNonNull(expression.functionOid)) {
           expression.arguments.firstOrNull()
             ?.let { isSafeFromGroupingSetNullExtension(it, groupingKeyExpressions, depth - 1) } == true
         } else {
@@ -247,10 +240,11 @@ internal class GroupingSetNullExtension(
     return when (expression) {
       is PgNodeExpression.Const -> true
       is PgNodeExpression.FuncExpr ->
-        isFoldableToConst(expression.functionOid) && expression.arguments.all { foldsToConst(it, depth - 1) }
+        functionFacts.isFoldableToConst(expression.functionOid) &&
+          expression.arguments.all { foldsToConst(it, depth - 1) }
 
       is PgNodeExpression.OpExpr ->
-        isFoldableToConst(expression.operatorFunctionOid) &&
+        functionFacts.isFoldableToConst(expression.operatorFunctionOid) &&
           expression.arguments.all { foldsToConst(it, depth - 1) }
 
       is PgNodeExpression.RelabelType -> foldsToConst(expression.argument, depth - 1)

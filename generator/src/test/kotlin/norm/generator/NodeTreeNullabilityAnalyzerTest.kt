@@ -19,11 +19,11 @@ class NodeTreeNullabilityAnalyzerTest {
     isSourceColumnNotNull: (varno: Int, varattno: Int) -> Boolean = { _, _ -> false },
     isSubLinkSubqueryColumnNotNull: (subselectBlock: String) -> Boolean = { false },
   ) = NodeTreeNullabilityAnalyzer(
-    isStrict = isStrict,
-    hasNonNullInitialValue = { false },
+    functionFacts = StubFunctionNullabilityFacts(
+      strict = isStrict,
+      neverNullForNonNullInput = isNeverNullForNonNullInput,
+    ),
     isSourceColumnNotNull = isSourceColumnNotNull,
-    isOuterJoinNullable = { it.isNotEmpty() },
-    isNeverNullForNonNullInput = isNeverNullForNonNullInput,
     isSubLinkSubqueryColumnNotNull = isSubLinkSubqueryColumnNotNull,
   )
 

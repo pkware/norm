@@ -10,7 +10,7 @@ import java.sql.Connection
  *
  * @property connection An open JDBC connection to a PostgreSQL database with the schema applied.
  */
-internal class NullabilityCatalog(private val connection: Connection) {
+internal class NullabilityCatalog(private val connection: Connection) : FunctionNullabilityFacts {
 
   /**
    * Maps function OIDs to their strictness flag from `pg_proc.proisstrict`.
@@ -112,7 +112,7 @@ internal class NullabilityCatalog(private val connection: Connection) {
    * element inside it is non-null, and no function on this list is variadic today (`provariadic <>
    * 0` intersected with every safe-listed name here is empty on PostgreSQL 16-18) — but this must
    * not silently start trusting the list for that shape the moment one is added. See
-   * [NodeTreeNullabilityAnalyzer]'s `isNeverNullForNonNullInput` KDoc.
+   * [FunctionNullabilityFacts.isNeverNullForNonNullInput]'s KDoc.
    *
    * `pg_proc.proisstrict` is not sufficient for this on its own. Strict only guarantees
    * NULL-in => NULL-out; it says nothing about the converse. `substring(text, '(z)')` (regex, no
@@ -229,11 +229,19 @@ internal class NullabilityCatalog(private val connection: Connection) {
 
   private val columnFacts: ColumnFacts by lazy(::loadColumnFacts)
 
-  /**
-   * Shared strictness lookup used by [ColumnNullabilityAnalyzer.buildAnalyzer]'s `isStrict`
-   * parameter and by [NodeTreeNullabilityAnalyzer.qualProvenNonNullVars].
-   */
-  internal val isStrictFunction: (Int) -> Boolean = { oid -> functionStrictnessByOid[oid] == true }
+  override fun isStrict(oid: Int): Boolean = functionStrictnessByOid[oid] == true
+
+  override fun hasNonNullInitialValue(oid: Int): Boolean = aggregateHasNonNullInitialValue[oid] == true
+
+  override fun isAlwaysNonNull(oid: Int): Boolean = oid in alwaysNonNullFunctionOids
+
+  override fun isNeverNullForNonNullInput(oid: Int): Boolean = oid in neverNullForNonNullInputOids
+
+  override fun isLagLeadWithDefault(oid: Int): Boolean = oid in lagLeadWithDefaultOids
+
+  override fun isFoldableToConst(oid: Int): Boolean = oid in immutableFunctionOids
+
+  override fun isNonNullIffFirstArgumentNonNull(oid: Int): Boolean = oid in nonNullIffFirstArgumentNonNullFunctionOids
 
   private fun loadColumnFacts(): ColumnFacts {
     val notNullByKey = mutableMapOf<Pair<Int, Int>, Boolean>()
