@@ -10,7 +10,7 @@ import assertk.assertions.hasSize
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
-import assertk.assertions.isNull
+import assertk.assertions.isInstanceOf
 import assertk.assertions.isTrue
 import com.squareup.kotlinpoet.ClassName
 import com.squareup.kotlinpoet.asTypeName
@@ -28,9 +28,7 @@ class SqlStatementTest {
         "CALL my_procedure();",
         cmd = Command.EXEC,
       )
-      assertThat(statement.resultRowShape.kotlinType).isNull()
-      assertThat(statement.resultRowShape.builder).isEmpty()
-      assertThat(statement.resultRowShape.creationParameters).isEmpty()
+      assertThat(statement.resultRowShape).isEqualTo(ReturnType.NoRows)
     }
 
     @Test
@@ -39,10 +37,10 @@ class SqlStatementTest {
         "SELECT name FROM author;",
         columns = listOf(column("name")),
       )
-      assertThat(statement.resultRowShape.kotlinType).isEqualTo(String::class.asTypeName())
-      assertThat(statement.resultRowShape.builder).hasSize(1)
-      assertThat(statement.resultRowShape.creationParameters).hasSize(1)
-      assertThat(statement.resultRowShape.isComposedOfMultipleColumns).isFalse()
+      assertThat(statement.mappedRow.rowType).isEqualTo(String::class.asTypeName())
+      assertThat(statement.mappedRow.reads).hasSize(1)
+      assertThat(statement.mappedRow.parameters).hasSize(1)
+      assertThat(statement.resultRowShape).isInstanceOf<ReturnType.Scalar>()
     }
 
     @Test
@@ -51,7 +49,7 @@ class SqlStatementTest {
         "SELECT middle_name FROM author;",
         columns = listOf(column("middle_name", notNull = false)),
       )
-      val kotlinType = statement.resultRowShape.kotlinType!!
+      val kotlinType = statement.mappedRow.rowType
       assertThat(kotlinType.isNullable).isTrue()
       assertThat(kotlinType).isEqualTo(String::class.asTypeName().copy(nullable = true))
     }
@@ -77,8 +75,11 @@ class SqlStatementTest {
       )
 
       // Star projection returns the table model class
-      assertThat(statement.resultRowShape.kotlinType).isEqualTo(ClassName("test", "Author"))
-      assertThat(statement.resultRowShape.isComposedOfMultipleColumns).isTrue()
+      assertThat(statement.mappedRow.rowType).isEqualTo(ClassName("test", "Author"))
+      assertThat(statement.mappedRow.parameters).hasSize(2)
+      assertThat(
+        statement.mappedRow.defaultMapperReference,
+      ).isEqualTo(ClassName("test", "Author").constructorReference())
     }
 
     @Test
@@ -105,8 +106,8 @@ class SqlStatementTest {
       )
 
       // Partial projection creates ad-hoc type named after query
-      assertThat(statement.resultRowShape.kotlinType).isEqualTo(ClassName("test", "PartialAuthor"))
-      assertThat(statement.resultRowShape.creationParameters).hasSize(2)
+      assertThat(statement.mappedRow.rowType).isEqualTo(ClassName("test", "PartialAuthor"))
+      assertThat(statement.mappedRow.parameters).hasSize(2)
     }
 
     @Test
@@ -134,8 +135,8 @@ class SqlStatementTest {
       )
 
       // Should create ad-hoc type, not reuse the table model
-      assertThat(statement.resultRowShape.kotlinType).isEqualTo(ClassName("test", "PartialAuthor"))
-      assertThat(statement.resultRowShape.creationParameters).hasSize(2)
+      assertThat(statement.mappedRow.rowType).isEqualTo(ClassName("test", "PartialAuthor"))
+      assertThat(statement.mappedRow.parameters).hasSize(2)
     }
 
     @Test
@@ -150,9 +151,10 @@ class SqlStatementTest {
       )
 
       // Multi-table creates ad-hoc type named after query
-      assertThat(statement.resultRowShape.kotlinType).isEqualTo(ClassName("test", "AuthorBook"))
-      assertThat(statement.resultRowShape.creationParameters).hasSize(2)
-      assertThat(statement.resultRowShape.isComposedOfMultipleColumns).isTrue()
+      assertThat(statement.mappedRow.rowType).isEqualTo(ClassName("test", "AuthorBook"))
+      assertThat(statement.mappedRow.parameters).hasSize(2)
+      assertThat(statement.mappedRow.defaultMapperReference)
+        .isEqualTo(ClassName("test", "AuthorBook").constructorReference())
     }
 
     @Test
@@ -178,10 +180,10 @@ class SqlStatementTest {
       )
 
       // Result type is ad-hoc class with embedded Author property
-      assertThat(statement.resultRowShape.kotlinType).isEqualTo(ClassName("test", "AuthorWithEmbed"))
+      assertThat(statement.mappedRow.rowType).isEqualTo(ClassName("test", "AuthorWithEmbed"))
       // Creation parameters are flattened from embedded table (id, name)
-      assertThat(statement.resultRowShape.creationParameters).hasSize(2)
-      assertThat(statement.resultRowShape.builder).hasSize(2)
+      assertThat(statement.mappedRow.parameters).hasSize(2)
+      assertThat(statement.mappedRow.reads).hasSize(2)
     }
 
     @Test
@@ -205,10 +207,10 @@ class SqlStatementTest {
         catalog = catalog,
       )
 
-      assertThat(statement.resultRowShape.kotlinType).isEqualTo(ClassName("test", "BookWithAuthor"))
+      assertThat(statement.mappedRow.rowType).isEqualTo(ClassName("test", "BookWithAuthor"))
       // 1 regular column (title) + 2 from embedded author (id, name)
-      assertThat(statement.resultRowShape.creationParameters).hasSize(3)
-      assertThat(statement.resultRowShape.builder).hasSize(3)
+      assertThat(statement.mappedRow.parameters).hasSize(3)
+      assertThat(statement.mappedRow.reads).hasSize(3)
     }
 
     @Test
@@ -239,10 +241,10 @@ class SqlStatementTest {
         catalog = catalog,
       )
 
-      assertThat(statement.resultRowShape.kotlinType).isEqualTo(ClassName("test", "AuthorAndBook"))
+      assertThat(statement.mappedRow.rowType).isEqualTo(ClassName("test", "AuthorAndBook"))
       // 2 from author (id, name) + 2 from book (id, title)
-      assertThat(statement.resultRowShape.creationParameters).hasSize(4)
-      assertThat(statement.resultRowShape.builder).hasSize(4)
+      assertThat(statement.mappedRow.parameters).hasSize(4)
+      assertThat(statement.mappedRow.reads).hasSize(4)
     }
 
     @Test
@@ -267,7 +269,7 @@ class SqlStatementTest {
         catalog = catalog,
       )
 
-      val builders = statement.resultRowShape.builder.map { it.toString() }
+      val builders = statement.mappedRow.reads.map { it.toString() }
       // Expected indices: 1 (id), 2-3 (author.id, author.name), 4 (published_year)
       assertThat(builders).hasSize(4)
       assertThat(builders[0]).contains("getInt(1)") // b.id
@@ -315,7 +317,7 @@ class SqlStatementTest {
         catalog = catalog,
       )
 
-      val builders = statement.resultRowShape.builder.map { it.toString() }
+      val builders = statement.mappedRow.reads.map { it.toString() }
       // Expected: 2 (author) + 3 (publisher) + 2 (reviewer) = 7 total indices
       assertThat(builders).hasSize(7)
       // Author columns
@@ -356,7 +358,7 @@ class SqlStatementTest {
         catalog = catalog,
       )
 
-      val builders = statement.resultRowShape.builder.map { it.toString() }
+      val builders = statement.mappedRow.reads.map { it.toString() }
       // Expected: 2 regular + 3 (author) + 2 regular = 7 total
       assertThat(builders).hasSize(7)
       assertThat(builders[0]).contains("getString(1)") // title
@@ -391,7 +393,7 @@ class SqlStatementTest {
         catalog = catalog,
       )
 
-      val builders = statement.resultRowShape.builder.map { it.toString() }
+      val builders = statement.mappedRow.reads.map { it.toString() }
       assertThat(builders).hasSize(3)
       assertThat(builders[0]).contains("getString(1)") // category.name
       assertThat(builders[1]).contains("getString(2)") // title
@@ -430,7 +432,7 @@ class SqlStatementTest {
         catalog = catalog,
       )
 
-      val builders = statement.resultRowShape.builder.map { it.toString() }
+      val builders = statement.mappedRow.reads.map { it.toString() }
       assertThat(builders).hasSize(7)
       assertThat(builders[0]).contains("getString(1)") // title
       assertThat(builders[1]).contains("getInt(2)") // author.id
@@ -859,8 +861,8 @@ class SqlStatementTest {
         columns = listOf(column("name", type = "varchar")),
       )
 
-      assertThat(statement.resultRowShape.builder).hasSize(1)
-      assertThat(statement.resultRowShape.builder[0].toString()).contains("getString(1)")
+      assertThat(statement.mappedRow.reads).hasSize(1)
+      assertThat(statement.mappedRow.reads[0].toString()).contains("getString(1)")
     }
 
     @Test
@@ -870,8 +872,8 @@ class SqlStatementTest {
         columns = listOf(column("id", type = "int4")),
       )
 
-      assertThat(statement.resultRowShape.builder).hasSize(1)
-      assertThat(statement.resultRowShape.builder[0].toString()).contains("getInt(1)")
+      assertThat(statement.mappedRow.reads).hasSize(1)
+      assertThat(statement.mappedRow.reads[0].toString()).contains("getInt(1)")
     }
 
     @Test
@@ -886,7 +888,7 @@ class SqlStatementTest {
         ),
       )
 
-      val builders = statement.resultRowShape.builder
+      val builders = statement.mappedRow.reads
       assertThat(builders).hasSize(3)
       // ResultSet indices are 1-based and match column order
       assertThat(builders[0].toString()).contains("(1)")
@@ -907,7 +909,7 @@ class SqlStatementTest {
         ),
       )
 
-      val builders = statement.resultRowShape.builder.map { it.toString() }
+      val builders = statement.mappedRow.reads.map { it.toString() }
       assertThat(builders[0]).contains("getLong")
       assertThat(builders[1]).contains("getDouble")
       assertThat(builders[2]).contains("getBoolean")

@@ -14,8 +14,10 @@ import com.squareup.kotlinpoet.TypeSpec
  *
  * @property propertyName The Kotlin property name.
  * @property comment The Postgres column comment. Empty if none.
- * @property sourceTable The database table the column comes from. `null` for computed columns.
- * @property sourceColumn The original column name in the database. `null` for computed columns.
+ * @property sourceTable The database table the column comes from. `null` for computed columns and for table
+ *   projections, where [addClassKdoc] names the table from `tableName`.
+ * @property sourceColumn The original column name in the database. `null` for computed columns and for table
+ *   projections.
  * @property expression The SQL expression for computed columns (e.g. `COUNT(*)`). Empty if not computed.
  */
 internal data class PropertySource(
@@ -41,7 +43,7 @@ internal data class PropertySource(
  * @param sql The SQL query text. Included in query projection KDoc as a fenced code block.
  * @param reservedWords The connected PostgreSQL server's reserved keywords, forwarded to
  *   [quoteSqlIdentifierIfNeeded] for each property's `` `table.column` `` source reference. Empty
- *   for a table projection, which never renders a source reference at all.
+ *   for a table projection, whose properties carry no source reference.
  */
 internal fun TypeSpec.Builder.addClassKdoc(
   classComment: String,
@@ -61,7 +63,7 @@ internal fun TypeSpec.Builder.addClassKdoc(
   // (formatAsKdocPropertyReference returns `null`) is dropped here. A mangled name reads back as a
   // different property than the one actually declared.
   val documentedProperties = properties.mapNotNull { property ->
-    if (!property.hasDocumentation(hasTableMapping, reservedWords)) return@mapNotNull null
+    if (!property.hasDocumentation(reservedWords)) return@mapNotNull null
     val formattedName = property.propertyName.formatAsKdocPropertyReference() ?: return@mapNotNull null
     formattedName to property
   }
@@ -77,13 +79,7 @@ internal fun TypeSpec.Builder.addClassKdoc(
     }
     if (canRenderSqlVerbatim) {
       if (isNotEmpty()) append("\n\n")
-      // A fixed 3-backtick fence breaks if sql itself contains a run of 3+ backticks -- a line
-      // matching or exceeding the fence's own length terminates the fenced block early. A fence one
-      // backtick longer than any run already in sql can never be mistaken for a closing fence.
-      val fence = markdownFenceDelimiter(sql)
-      append(fence).append("sql\n")
-      append(sql.trim())
-      append("\n").append(fence)
+      append(markdownSqlFence(sql.trim()))
     }
     if (documentedProperties.isNotEmpty()) {
       if (isNotEmpty()) append("\n\n")
@@ -97,12 +93,10 @@ internal fun TypeSpec.Builder.addClassKdoc(
           // a code-span delimiter.
           append(escapeMarkdownBacktick(property.comment))
         }
-        if (!hasTableMapping) {
-          val source = property.sourceReference(reservedWords)
-          if (source != null) {
-            if (property.comment.isNotEmpty()) append(" ")
-            append("($source)")
-          }
+        val source = property.sourceReference(reservedWords)
+        if (source != null) {
+          if (property.comment.isNotEmpty()) append(" ")
+          append("($source)")
         }
         if (index < documentedProperties.lastIndex) append("\n")
       }
@@ -114,8 +108,8 @@ internal fun TypeSpec.Builder.addClassKdoc(
 /**
  * Whether this property has any documentation to show in KDoc.
  */
-private fun PropertySource.hasDocumentation(hasTableMapping: Boolean, reservedWords: Set<String>): Boolean =
-  comment.isNotEmpty() || (!hasTableMapping && sourceReference(reservedWords) != null)
+private fun PropertySource.hasDocumentation(reservedWords: Set<String>): Boolean =
+  comment.isNotEmpty() || sourceReference(reservedWords) != null
 
 /**
  * Whether KotlinPoet would backtick-quote the property declaration it renders for [name].
@@ -275,3 +269,14 @@ private fun wrapInBacktickDelimiter(text: String): String {
  * longest run ([longestBacktickRun]), never shorter than the conventional 3.
  */
 internal fun markdownFenceDelimiter(text: String): String = "`".repeat(maxOf(3, longestBacktickRun(text) + 1))
+
+/**
+ * Renders [sql] as a fenced `sql` code block without trimming it.
+ *
+ * The fence is one backtick longer than any backtick run in [sql], so a line of backticks inside the query cannot
+ * close the block.
+ */
+internal fun markdownSqlFence(sql: String): String {
+  val fence = markdownFenceDelimiter(sql)
+  return "${fence}sql\n$sql\n$fence"
+}

@@ -15,16 +15,25 @@ import com.squareup.kotlinpoet.jvm.throws
 import java.sql.SQLException
 
 /**
- * Creates the builder for the query method of [statement], with the statement's parameters and result type.
- *
- * Every command except `:many` declares `SQLException`.
+ * Creates the builder for a method named after [statement], declaring `SQLException` for every command except `:many`.
  */
-internal fun sqlFunction(statement: SqlStatement): FunSpec.Builder {
+internal fun baseFunction(statement: SqlStatement): FunSpec.Builder {
   val function = FunSpec.builder(statement.name)
 
   if (statement.command != Command.MANY) {
     function.throws(SQLException::class)
   }
+  return function
+}
+
+/**
+ * Creates the builder for the query method of [statement], with the statement's parameters and result type.
+ *
+ * @throws IllegalArgumentException if the statement's command returns rows and the statement has no result columns.
+ */
+@Throws(IllegalArgumentException::class)
+internal fun sqlFunction(statement: SqlStatement): FunSpec.Builder {
+  val function = baseFunction(statement)
 
   val optionalIndices = statement.optionalParameterIndices.toSet()
   for (index in statement.parameters.indices) {
@@ -38,8 +47,8 @@ internal fun sqlFunction(statement: SqlStatement): FunSpec.Builder {
     function.addParameter(parameterName, parameterType)
   }
 
-  val returnType = statement.command.applyTo(statement.resultRowShape.kotlinType)
-  function.returns(returnType)
+  val command = statement.command
+  function.returns(command.applyTo { statement.resultRowShape.requireMapped(command).rowType })
 
   return function
 }
@@ -49,21 +58,24 @@ internal fun sqlFunction(statement: SqlStatement): FunSpec.Builder {
  * produces it.
  */
 internal fun mapperFunction(statement: SqlStatement): FunSpec.Builder {
-  val mapperReturnType = statement.resultRowShape.mapperReturnType
-  val function = sqlFunction(statement)
+  val resultRow = statement.resultRowShape.requireMapped(statement.command)
+  val mapperReturnType = resultRow.mapperReturnType
+  return sqlFunction(statement)
     .addTypeVariable(mapperReturnType)
-    .returns(statement.command.applyTo(mapperReturnType))
+    .returns(statement.command.applyTo { mapperReturnType })
+    .addParameter(resultRow.mapperParameter)
+}
 
-  function.addParameter(
-    ParameterSpec(
-      MAPPER_PARAMETER_NAME,
-      LambdaTypeName.get(
-        parameters = statement.resultRowShape.creationParameters.toTypedArray(),
-        returnType = mapperReturnType,
-      ),
-    ),
-  )
-  return function
+/**
+ * Creates the `<name>Dynamically` method of [statement], which takes a mapper and returns a `Query` of the mapped row.
+ */
+internal fun dynamicFunction(statement: SqlStatement): FunSpec.Builder {
+  val resultRow = statement.resultRowShape.requireMapped(statement.command)
+  val mapperReturnType = resultRow.mapperReturnType
+  return FunSpec.builder("${statement.name}Dynamically")
+    .addTypeVariable(mapperReturnType)
+    .addParameter(resultRow.mapperParameter)
+    .returns(Command.NORM_QUERY.parameterizedBy(mapperReturnType))
 }
 
 /**
@@ -87,8 +99,7 @@ private fun FunSpec.Builder.addParameterExtractors(statement: SqlStatement, inpu
  *
  * Extractor lambdas read each parameter from an input.
  */
-internal fun batchFunction(statement: SqlStatement): FunSpec.Builder = sqlFunction(statement).apply {
-  parameters.clear()
+internal fun batchFunction(statement: SqlStatement): FunSpec.Builder = baseFunction(statement).apply {
   val t = TypeVariableName("Input", ANY)
   addTypeVariable(t)
   returns(INT_ARRAY)
@@ -104,29 +115,18 @@ internal fun batchFunction(statement: SqlStatement): FunSpec.Builder = sqlFuncti
  * the mapped rows as a `List`.
  */
 internal fun batchWithReturnFunction(statement: SqlStatement): FunSpec.Builder {
-  // sqlFunction supplies neither the mapper type variable nor the `List` return type, so this starts from a bare
-  // builder.
   val inputType = TypeVariableName("Input", ANY)
-  val resultRowShape = statement.resultRowShape
-  val mapperReturnType = resultRowShape.mapperReturnType
+  val resultRow = statement.resultRowShape.requireMapped(statement.command)
+  val mapperReturnType = resultRow.mapperReturnType
 
-  return FunSpec.builder(statement.name).apply {
-    throws(SQLException::class)
+  return baseFunction(statement).apply {
     addTypeVariable(inputType)
     addTypeVariable(mapperReturnType)
     addParameter("stream", ITERABLE.parameterizedBy(inputType))
 
     addParameterExtractors(statement, inputType)
 
-    addParameter(
-      ParameterSpec(
-        MAPPER_PARAMETER_NAME,
-        LambdaTypeName.get(
-          parameters = resultRowShape.creationParameters.toTypedArray(),
-          returnType = mapperReturnType,
-        ),
-      ),
-    )
+    addParameter(resultRow.mapperParameter)
 
     addParameter("batchSize", INT)
     returns(LIST.parameterizedBy(mapperReturnType))

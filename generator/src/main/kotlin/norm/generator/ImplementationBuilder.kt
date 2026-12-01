@@ -25,8 +25,7 @@ internal fun TypeSpec.Builder.addSqlStatementImplementationMethod(statement: Sql
       }
     }
     Command.MANY -> addManyImplementation(statement)
-    Command.EXEC_ROWS -> addExecRowsImplementation(statement)
-    Command.EXEC -> addExecImplementation(statement)
+    Command.EXEC_ROWS, Command.EXEC -> addExecImplementation(statement)
   }
 }
 
@@ -61,8 +60,8 @@ private fun TypeSpec.Builder.addOneImplementation(statement: SqlStatement) {
  * 3. If eligible, a public `Query` variant that calls the helper with `driver::dynamic`
  */
 private fun TypeSpec.Builder.addManyImplementation(statement: SqlStatement) {
-  val resultRowShape = statement.resultRowShape
-  val mapperReturnType = resultRowShape.mapperReturnType
+  val resultRow = statement.resultRowShape.requireMapped(statement.command)
+  val mapperReturnType = resultRow.mapperReturnType
   val returnTypeVariable = TypeVariableName("Return")
   // 1. Private helper function
   val helperFunction = mapperFunction(statement)
@@ -75,9 +74,7 @@ private fun TypeSpec.Builder.addManyImplementation(statement: SqlStatement) {
     .returns(returnTypeVariable)
     .addStatement("val sql = %S", statement.sql)
     .apply {
-      beginControlFlow("val rowReader: %T.() -> %T = {", ResultSet::class, mapperReturnType)
-      addCode("%L\n", mapperInvocation(resultRowShape.builder))
-      endControlFlow()
+      addRowReader(resultRow)
       if (statement.parameterBindings.isNotEmpty()) {
         beginControlFlow(
           "val queryBinder: (%T.() -> %T)? = {",
@@ -109,10 +106,8 @@ private fun TypeSpec.Builder.addManyImplementation(statement: SqlStatement) {
   addFunction(manyFunction)
   // 3. If eligible, public Query variant: override fun <T : Any> queryNameDynamically(mapper: ...) -> Query<T>
   if (statement.canBeDynamic) {
-    val dynamicFunction = mapperFunction(statement).build()
-      .toBuilder("${statement.name}Dynamically")
+    val dynamicFunction = dynamicFunction(statement)
       .addModifiers(KModifier.OVERRIDE)
-      .returns(Command.NORM_QUERY.parameterizedBy(mapperReturnType))
       .addStatement(
         "return %N(%N) { sql, rowReader, _ -> driver.dynamic(sql, rowReader) }",
         statement.name,
@@ -124,37 +119,16 @@ private fun TypeSpec.Builder.addManyImplementation(statement: SqlStatement) {
 }
 
 /**
- * Generates the implementation for an `:execrows` query.
+ * Generates the implementation for an `:exec` or `:execrows` query.
  *
- * These queries execute DML and return the number of affected rows.
- * If the statement can be batched, also generates a batch variant.
- */
-private fun TypeSpec.Builder.addExecRowsImplementation(statement: SqlStatement) {
-  val function = mapperFunction(statement).apply {
-    addModifiers(KModifier.OVERRIDE)
-    typeVariables.clear()
-    parameters.removeLast()
-    addStatement("val sql = %S", statement.sql)
-    buildExecRows(statement)
-  }
-  addFunction(function.build())
-
-  if (statement.canBeBatched) {
-    addFunction(buildBatch(statement))
-  }
-}
-
-/**
- * Generates the implementation for an `:exec` query.
- *
- * These queries execute DML without returning a result.
+ * These queries execute DML and return nothing or the number of affected rows.
  * If the statement can be batched, also generates a batch variant.
  */
 private fun TypeSpec.Builder.addExecImplementation(statement: SqlStatement) {
   val function = sqlFunction(statement).apply {
     addModifiers(KModifier.OVERRIDE)
     addStatement("val sql = %S", statement.sql)
-    buildExec(statement)
+    if (statement.command == Command.EXEC_ROWS) buildExecRows(statement) else buildExec(statement)
   }
   addFunction(function.build())
 
@@ -171,29 +145,25 @@ private fun TypeSpec.Builder.addExecImplementation(statement: SqlStatement) {
  * Accordingly, we make `:one` queries be exact and `:many` queries flexible on return number.
  */
 private fun FunSpec.Builder.buildOne(statement: SqlStatement) {
-  val resultRowShape = statement.resultRowShape
-  beginControlFlow("val rowReader: %T.() -> %T = {", ResultSet::class, resultRowShape.mapperReturnType)
-  addCode("%L\n", mapperInvocation(resultRowShape.builder))
-  // Close the rowReader
-  endControlFlow()
+  addRowReader(statement.resultRowShape.requireMapped(statement.command))
 
   if (statement.optionalParameterIndices.isNotEmpty()) {
     beginControlFlow("return driver.queryOne(sql, rowReader) {")
     for (block in requiredBindStatements(statement)) addCode("%L\n", block)
     addStatement("var nextParameterIndex = %L", statement.parameters.size - statement.optionalParameterIndices.size)
+    val optionalBindings = optionalBindings(statement)
     for (parameterIndex in statement.optionalParameterIndices) {
       val parameterName = statement.getParameterName(parameterIndex)
       val indexReference = "${parameterName}Index"
-      val binding = statement.parameterBindings.first { it.parameterIndex == parameterIndex }
-      val typeInfo = binding.mappable
-      beginControlFlow("if (%N is %T)", parameterName, COLUMN_VALUE_SET_CLASS_NAME)
-      addStatement("nextParameterIndex += 1")
-      addStatement("val %N = nextParameterIndex", indexReference)
-      addStatement(
-        "%L",
-        typeInfo.statementAction(CodeBlock.of("%N", indexReference), CodeBlock.of("%N.value", parameterName)),
-      )
-      endControlFlow()
+      bindOptional(
+        condition = CodeBlock.of("%N is %T", parameterName, COLUMN_VALUE_SET_CLASS_NAME),
+        mappable = optionalBindings.getValue(parameterIndex).mappable,
+        indexReference = indexReference,
+        value = CodeBlock.of("%N.value", parameterName),
+      ) {
+        addStatement("nextParameterIndex += 1")
+        addStatement("val %N = nextParameterIndex", indexReference)
+      }
     }
     endControlFlow()
   } else if (statement.parameterBindings.isNotEmpty()) {
@@ -322,10 +292,8 @@ private fun buildBatchWithReturn(statement: SqlStatement): FunSpec = batchWithRe
 
   beginControlFlow("return driver.executeBatchWithGeneratedKeys(sql, columnNames) {")
 
-  val resultRowShape = statement.resultRowShape
-  beginControlFlow("val rowReader: %T.() -> %T = {", ResultSet::class, resultRowShape.mapperReturnType)
-  addCode("%L\n", mapperInvocation(resultRowShape.builder))
-  endControlFlow()
+  val resultRow = statement.resultRowShape.requireMapped(statement.command)
+  addRowReader(resultRow)
 
   addCode(
     """
@@ -333,22 +301,20 @@ private fun buildBatchWithReturn(statement: SqlStatement): FunSpec = batchWithRe
       |var batchCount = 0
       |
     """.trimMargin(),
-    resultRowShape.mapperReturnType,
+    resultRow.mapperReturnType,
   )
 
   beginControlFlow("for (entry in stream) {")
   for (block in requiredBindStatements(statement) { CodeBlock.of("%L(entry)", it) }) addStatement("%L", block)
+  val optionalBindings = optionalBindings(statement)
   for (parameterIndex in statement.optionalParameterIndices) {
-    val parameterName = statement.getParameterName(parameterIndex)
     val indexName = optionalIndexNames.getValue(parameterIndex)
-    val binding = statement.parameterBindings.first { it.parameterIndex == parameterIndex }
-    val typeInfo = binding.mappable
-    beginControlFlow("if (%N != null)", indexName)
-    addStatement(
-      "%L",
-      typeInfo.statementAction(CodeBlock.of("%N", indexName), CodeBlock.of("%N!!(entry)", parameterName)),
+    bindOptional(
+      condition = CodeBlock.of("%N != null", indexName),
+      mappable = optionalBindings.getValue(parameterIndex).mappable,
+      indexReference = indexName,
+      value = CodeBlock.of("%N!!(entry)", statement.getParameterName(parameterIndex)),
     )
-    endControlFlow()
   }
   addCode(
     """
@@ -424,6 +390,46 @@ private fun bindStatement(
   val parameterNameReference = CodeBlock.of("%N", statement.getParameterName(binding.parameterIndex))
   val value = nameTransform(parameterNameReference)
   return binding.mappable.statementAction(CodeBlock.of("%L", binding.jdbcPosition), value)
+}
+
+/**
+ * Declares the `rowReader` local that applies the mapper lambda to the columns of the current [ResultSet] row.
+ */
+private fun FunSpec.Builder.addRowReader(resultRow: ReturnType.Mapped) {
+  beginControlFlow("val rowReader: %T.() -> %T = {", ResultSet::class, resultRow.mapperReturnType)
+  addCode("%L\n", mapperInvocation(resultRow.reads))
+  endControlFlow()
+}
+
+/**
+ * Finds the binding that supplies each index in [SqlStatement.optionalParameterIndices]. When a parameter has several
+ * bindings, the first wins.
+ */
+private fun optionalBindings(statement: SqlStatement): Map<Int, ParameterBinding> {
+  val optionalIndices = statement.optionalParameterIndices.toSet()
+  val bindings = mutableMapOf<Int, ParameterBinding>()
+  for (binding in statement.parameterBindings) {
+    if (binding.parameterIndex in optionalIndices) bindings.putIfAbsent(binding.parameterIndex, binding)
+  }
+  return bindings
+}
+
+/**
+ * Emits `if (condition) { ... }` around the statement that binds [value] at [indexReference].
+ *
+ * @param declareIndex adds statements inside the `if`, before the bind statement.
+ */
+private fun FunSpec.Builder.bindOptional(
+  condition: CodeBlock,
+  mappable: SqlMappable,
+  indexReference: String,
+  value: CodeBlock,
+  declareIndex: FunSpec.Builder.() -> Unit = {},
+) {
+  beginControlFlow("if (%L)", condition)
+  declareIndex()
+  addStatement("%L", mappable.statementAction(CodeBlock.of("%N", indexReference), value))
+  endControlFlow()
 }
 
 /**

@@ -51,3 +51,6 @@ internal fun column(
   originalName = originalName,
   comment = comment,
 )
+
+/** The row shape of a statement whose command returns rows. */
+internal val SqlStatement.mappedRow: ReturnType.Mapped get() = resultRowShape.requireMapped(command)

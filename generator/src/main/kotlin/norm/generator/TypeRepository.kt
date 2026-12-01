@@ -46,12 +46,12 @@ internal class TypeRepository(
   /**
    * Projections of SQL tables.
    */
-  private val tableModels = mutableMapOf<Table, Pair<ReturnType, TypeSpec>>()
+  private val tableModels = mutableMapOf<Table, Pair<ReturnType.Row, TypeSpec>>()
 
   /**
    * Projections needed to return results from queries.
    */
-  private val queryModels = mutableListOf<Pair<ReturnType, TypeSpec>>()
+  private val queryModels = mutableListOf<Pair<ReturnType.Row, TypeSpec>>()
 
   /**
    * Index of all enum types in the catalog, keyed by Postgres type name.
@@ -200,38 +200,39 @@ internal class TypeRepository(
    * @param columnOffset Column index offset to use when generating column accessors.
    */
   // TODO Does the columnOffset result in a bug if the same table is sometimes standalone and sometimes embedded?
-  fun getTypeProjectionForTable(table: Table, columnOffset: Int = 1): ReturnType = tableModels.computeIfAbsent(table) {
-    val nameOfTypeBeingDefined = tableClassName(table, packageName)
-    val typeBeingDefined = TypeSpec.classBuilder(nameOfTypeBeingDefined)
-      .addModifiers(KModifier.DATA)
-      .addAnnotation(JvmRecord::class)
-    val mapperArguments = mutableListOf<CodeBlock>()
-    val primaryConstructor = FunSpec.constructorBuilder()
-    // Parameters required to invoke the mapper
-    val mapperParameters = mutableListOf<ParameterSpec>()
-    for ((index, column) in table.columns.withIndex()) {
-      val columnType = resolveColumnType(column)
-      val parameter = ParameterSpec(column.name, columnType)
-      primaryConstructor.addParameter(parameter)
-      mapperParameters.add(parameter)
-      mapperArguments.add(resolveMappableType(column).resultSetAction(index + columnOffset))
-      typeBeingDefined.addProperty(
-        PropertySpec.builder(column.name, columnType)
-          .initializer(column.name)
-          .build(),
+  fun getTypeProjectionForTable(table: Table, columnOffset: Int = 1): ReturnType.Row =
+    tableModels.computeIfAbsent(table) {
+      val nameOfTypeBeingDefined = tableClassName(table, packageName)
+      val typeBeingDefined = TypeSpec.classBuilder(nameOfTypeBeingDefined)
+        .addModifiers(KModifier.DATA)
+        .addAnnotation(JvmRecord::class)
+      val mapperArguments = mutableListOf<CodeBlock>()
+      val primaryConstructor = FunSpec.constructorBuilder()
+      // Parameters required to invoke the mapper
+      val mapperParameters = mutableListOf<ParameterSpec>()
+      for ((index, column) in table.columns.withIndex()) {
+        val columnType = resolveColumnType(column)
+        val parameter = ParameterSpec(column.name, columnType)
+        primaryConstructor.addParameter(parameter)
+        mapperParameters.add(parameter)
+        mapperArguments.add(resolveMappableType(column).resultSetAction(index + columnOffset))
+        typeBeingDefined.addProperty(
+          PropertySpec.builder(column.name, columnType)
+            .initializer(column.name)
+            .build(),
+        )
+      }
+      typeBeingDefined.addClassKdoc(
+        table.comment,
+        table.rel.name,
+        table.columns.map { column ->
+          PropertySource(column.name, column.comment, sourceTable = null, sourceColumn = null)
+        },
       )
-    }
-    typeBeingDefined.addClassKdoc(
-      table.comment,
-      table.rel.name,
-      table.columns.map { column ->
-        PropertySource(column.name, column.comment, table.rel.name, column.name)
-      },
-    )
-    typeBeingDefined.primaryConstructor(primaryConstructor.build())
-    val returnType = ReturnType(nameOfTypeBeingDefined, mapperArguments, mapperParameters)
-    returnType to typeBeingDefined.build()
-  }.first
+      typeBeingDefined.primaryConstructor(primaryConstructor.build())
+      val returnType = ReturnType.Row(nameOfTypeBeingDefined, mapperArguments, mapperParameters)
+      returnType to typeBeingDefined.build()
+    }.first
 
   /**
    * Creates a type projection for a Kotlin representation of the columns returning from this query.
@@ -246,7 +247,11 @@ internal class TypeRepository(
    * @param queryName Name of the query. Used to generate the Kotlin model name.
    * @param queryResults Columns that are returned by the query.
    */
-  fun buildTypeProjectionForQuery(queryName: String, queryResults: List<Column>, queryText: String = ""): ReturnType {
+  fun buildTypeProjectionForQuery(
+    queryName: String,
+    queryResults: List<Column>,
+    queryText: String = "",
+  ): ReturnType.Row {
     val nameOfTypeBeingDefined = ClassName(packageName, queryName.titleCase())
     val typeBeingDefined = TypeSpec.classBuilder(nameOfTypeBeingDefined)
       .addModifiers(KModifier.DATA)
@@ -341,7 +346,7 @@ internal class TypeRepository(
       typeBeingDefined.addFunction(secondaryConstructor.build())
     }
 
-    val returnType = ReturnType(nameOfTypeBeingDefined, mapperArguments, mapperParameters)
+    val returnType = ReturnType.Row(nameOfTypeBeingDefined, mapperArguments, mapperParameters)
     queryModels.add(returnType to typeBeingDefined.build())
     return returnType
   }
