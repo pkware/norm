@@ -38,16 +38,12 @@ public enum class Command(private val value: String) {
   /**
    * Applies the Command to a [TypeName], thereby preparing it for consumption in a KotlinPoet builder.
    *
-   * @param singleRowType Type of a single result row. `null` is valid as some Commands don't allow for or require a
-   * return row.
+   * @param singleRowType Type of a single result row. Evaluated only by the Commands that return rows.
    * @return The type
    */
-  internal fun applyTo(singleRowType: TypeName?): TypeName = when (this) {
-    ONE -> requireNotNull(singleRowType) { "A DML statement marked as $this doesn't return anything" }
-    MANY -> {
-      requireNotNull(singleRowType) { "A DML statement marked as $this doesn't return anything" }
-      NORM_MANY.parameterizedBy(singleRowType)
-    }
+  internal fun applyTo(singleRowType: () -> TypeName): TypeName = when (this) {
+    ONE -> singleRowType()
+    MANY -> NORM_MANY.parameterizedBy(singleRowType())
     // execute(), low value, probably don't use
     EXEC -> UNIT
     EXEC_ROWS -> INT

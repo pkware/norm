@@ -46,7 +46,7 @@ class ColumnTypeMappingTest {
         "SELECT age FROM person;",
         columns = listOf(column("age", type = "int4", notNull = false)),
       )
-      val kotlinType = statement.resultRowShape.kotlinType!!
+      val kotlinType = statement.mappedRow.rowType
       assertThat(kotlinType.isNullable).isTrue()
       assertThat(kotlinType).isEqualTo(Int::class.asTypeName().copy(nullable = true))
     }
@@ -57,7 +57,7 @@ class ColumnTypeMappingTest {
         "SELECT id FROM person;",
         columns = listOf(column("id", type = "int4", notNull = true)),
       )
-      val kotlinType = statement.resultRowShape.kotlinType!!
+      val kotlinType = statement.mappedRow.rowType
       assertThat(kotlinType.isNullable).isFalse()
       assertThat(kotlinType).isEqualTo(INT)
     }
@@ -71,7 +71,7 @@ class ColumnTypeMappingTest {
           "SELECT val FROM t;",
           columns = listOf(column("val", type = type)),
         )
-        assertThat(statement.resultRowShape.kotlinType?.toString())
+        assertThat(statement.mappedRow.rowType.toString())
           .isIn("kotlin.Short", "kotlin.Int", "kotlin.Long")
       }
     }
@@ -84,7 +84,7 @@ class ColumnTypeMappingTest {
         "SELECT val FROM t;",
         columns = listOf(column("val", type = "pg_catalog.integer")),
       )
-      assertThat(statement.resultRowShape.kotlinType).isEqualTo(Int::class.asTypeName())
+      assertThat(statement.mappedRow.rowType).isEqualTo(Int::class.asTypeName())
     }
   }
 
@@ -99,7 +99,7 @@ class ColumnTypeMappingTest {
           "SELECT val FROM t;",
           columns = listOf(column("val", type = type)),
         )
-        assertThat(statement.resultRowShape.kotlinType?.toString())
+        assertThat(statement.mappedRow.rowType.toString())
           .isIn("kotlin.Float", "kotlin.Double")
       }
     }
@@ -116,7 +116,7 @@ class ColumnTypeMappingTest {
           "SELECT val FROM t;",
           columns = listOf(column("val", type = type)),
         )
-        assertThat(statement.resultRowShape.kotlinType)
+        assertThat(statement.mappedRow.rowType)
           .isEqualTo(String::class.asTypeName())
       }
     }
@@ -128,7 +128,7 @@ class ColumnTypeMappingTest {
         "SELECT val FROM t;",
         columns = listOf(column("val", type = "pg_catalog.text")),
       )
-      assertThat(statement.resultRowShape.kotlinType).isEqualTo(String::class.asTypeName())
+      assertThat(statement.mappedRow.rowType).isEqualTo(String::class.asTypeName())
     }
   }
 
@@ -140,7 +140,7 @@ class ColumnTypeMappingTest {
         "SELECT active FROM user;",
         columns = listOf(column("active", type = "bool")),
       )
-      assertThat(statement.resultRowShape.kotlinType).isEqualTo(Boolean::class.asTypeName())
+      assertThat(statement.mappedRow.rowType).isEqualTo(Boolean::class.asTypeName())
     }
 
     @Test
@@ -150,7 +150,7 @@ class ColumnTypeMappingTest {
         "SELECT active FROM user;",
         columns = listOf(column("active", type = "pg_catalog.boolean")),
       )
-      assertThat(statement.resultRowShape.kotlinType).isEqualTo(Boolean::class.asTypeName())
+      assertThat(statement.mappedRow.rowType).isEqualTo(Boolean::class.asTypeName())
     }
   }
 
@@ -162,7 +162,7 @@ class ColumnTypeMappingTest {
         "SELECT birth_date FROM person;",
         columns = listOf(column("birth_date", type = "date")),
       )
-      assertThat(statement.resultRowShape.kotlinType)
+      assertThat(statement.mappedRow.rowType)
         .isEqualTo(LocalDate::class.asTypeName())
     }
 
@@ -172,7 +172,7 @@ class ColumnTypeMappingTest {
         "SELECT birth_date FROM person;",
         columns = listOf(column("birth_date", type = "pg_catalog.date")),
       )
-      assertThat(statement.resultRowShape.kotlinType)
+      assertThat(statement.mappedRow.rowType)
         .isEqualTo(LocalDate::class.asTypeName())
     }
 
@@ -182,7 +182,7 @@ class ColumnTypeMappingTest {
         "SELECT birth_date FROM person;",
         columns = listOf(column("birth_date", type = "date", notNull = false)),
       )
-      val kotlinType = statement.resultRowShape.kotlinType!!
+      val kotlinType = statement.mappedRow.rowType
       assertThat(kotlinType.isNullable).isTrue()
       assertThat(kotlinType).isEqualTo(LocalDate::class.asTypeName().copy(nullable = true))
     }
@@ -193,7 +193,7 @@ class ColumnTypeMappingTest {
         "SELECT birth_date FROM person;",
         columns = listOf(column("birth_date", type = "date", notNull = true)),
       )
-      val kotlinType = statement.resultRowShape.kotlinType!!
+      val kotlinType = statement.mappedRow.rowType
       assertThat(kotlinType.isNullable).isFalse()
       assertThat(kotlinType).isEqualTo(LocalDate::class.asTypeName())
     }
@@ -207,7 +207,7 @@ class ColumnTypeMappingTest {
         "SELECT start_time FROM schedule;",
         columns = listOf(column("start_time", type = "time")),
       )
-      assertThat(statement.resultRowShape.kotlinType)
+      assertThat(statement.mappedRow.rowType)
         .isEqualTo(LocalTime::class.asTypeName())
     }
 
@@ -217,7 +217,7 @@ class ColumnTypeMappingTest {
         "SELECT start_time FROM schedule;",
         columns = listOf(column("start_time", type = "pg_catalog.time")),
       )
-      assertThat(statement.resultRowShape.kotlinType)
+      assertThat(statement.mappedRow.rowType)
         .isEqualTo(LocalTime::class.asTypeName())
     }
 
@@ -227,7 +227,7 @@ class ColumnTypeMappingTest {
         "SELECT start_time FROM schedule;",
         columns = listOf(column("start_time", type = "time", notNull = false)),
       )
-      val kotlinType = statement.resultRowShape.kotlinType!!
+      val kotlinType = statement.mappedRow.rowType
       assertThat(kotlinType.isNullable).isTrue()
       assertThat(kotlinType).isEqualTo(LocalTime::class.asTypeName().copy(nullable = true))
     }
@@ -238,7 +238,7 @@ class ColumnTypeMappingTest {
         "SELECT start_time FROM schedule;",
         columns = listOf(column("start_time", type = "time", notNull = true)),
       )
-      val kotlinType = statement.resultRowShape.kotlinType!!
+      val kotlinType = statement.mappedRow.rowType
       assertThat(kotlinType.isNullable).isFalse()
       assertThat(kotlinType).isEqualTo(LocalTime::class.asTypeName())
     }
@@ -252,7 +252,7 @@ class ColumnTypeMappingTest {
         "SELECT meeting_time FROM events;",
         columns = listOf(column("meeting_time", type = "timetz")),
       )
-      assertThat(statement.resultRowShape.kotlinType)
+      assertThat(statement.mappedRow.rowType)
         .isEqualTo(OffsetTime::class.asTypeName())
     }
 
@@ -262,7 +262,7 @@ class ColumnTypeMappingTest {
         "SELECT meeting_time FROM events;",
         columns = listOf(column("meeting_time", type = "pg_catalog.timetz")),
       )
-      assertThat(statement.resultRowShape.kotlinType)
+      assertThat(statement.mappedRow.rowType)
         .isEqualTo(OffsetTime::class.asTypeName())
     }
 
@@ -272,7 +272,7 @@ class ColumnTypeMappingTest {
         "SELECT meeting_time FROM events;",
         columns = listOf(column("meeting_time", type = "timetz", notNull = false)),
       )
-      val kotlinType = statement.resultRowShape.kotlinType!!
+      val kotlinType = statement.mappedRow.rowType
       assertThat(kotlinType.isNullable).isTrue()
       assertThat(kotlinType).isEqualTo(OffsetTime::class.asTypeName().copy(nullable = true))
     }
@@ -283,7 +283,7 @@ class ColumnTypeMappingTest {
         "SELECT meeting_time FROM events;",
         columns = listOf(column("meeting_time", type = "timetz", notNull = true)),
       )
-      val kotlinType = statement.resultRowShape.kotlinType!!
+      val kotlinType = statement.mappedRow.rowType
       assertThat(kotlinType.isNullable).isFalse()
       assertThat(kotlinType).isEqualTo(OffsetTime::class.asTypeName())
     }
@@ -297,7 +297,7 @@ class ColumnTypeMappingTest {
         "SELECT created_at FROM records;",
         columns = listOf(column("created_at", type = "timestamp")),
       )
-      assertThat(statement.resultRowShape.kotlinType)
+      assertThat(statement.mappedRow.rowType)
         .isEqualTo(LocalDateTime::class.asTypeName())
     }
 
@@ -307,7 +307,7 @@ class ColumnTypeMappingTest {
         "SELECT created_at FROM records;",
         columns = listOf(column("created_at", type = "pg_catalog.timestamp")),
       )
-      assertThat(statement.resultRowShape.kotlinType)
+      assertThat(statement.mappedRow.rowType)
         .isEqualTo(LocalDateTime::class.asTypeName())
     }
 
@@ -317,7 +317,7 @@ class ColumnTypeMappingTest {
         "SELECT created_at FROM records;",
         columns = listOf(column("created_at", type = "timestamp", notNull = false)),
       )
-      val kotlinType = statement.resultRowShape.kotlinType!!
+      val kotlinType = statement.mappedRow.rowType
       assertThat(kotlinType.isNullable).isTrue()
       assertThat(kotlinType).isEqualTo(LocalDateTime::class.asTypeName().copy(nullable = true))
     }
@@ -328,7 +328,7 @@ class ColumnTypeMappingTest {
         "SELECT created_at FROM records;",
         columns = listOf(column("created_at", type = "timestamp", notNull = true)),
       )
-      val kotlinType = statement.resultRowShape.kotlinType!!
+      val kotlinType = statement.mappedRow.rowType
       assertThat(kotlinType.isNullable).isFalse()
       assertThat(kotlinType).isEqualTo(LocalDateTime::class.asTypeName())
     }
@@ -342,7 +342,7 @@ class ColumnTypeMappingTest {
         "SELECT updated_at FROM records;",
         columns = listOf(column("updated_at", type = "timestamptz")),
       )
-      assertThat(statement.resultRowShape.kotlinType)
+      assertThat(statement.mappedRow.rowType)
         .isEqualTo(Instant::class.asTypeName())
     }
 
@@ -352,7 +352,7 @@ class ColumnTypeMappingTest {
         "SELECT updated_at FROM records;",
         columns = listOf(column("updated_at", type = "pg_catalog.timestamptz")),
       )
-      assertThat(statement.resultRowShape.kotlinType)
+      assertThat(statement.mappedRow.rowType)
         .isEqualTo(Instant::class.asTypeName())
     }
 
@@ -362,7 +362,7 @@ class ColumnTypeMappingTest {
         "SELECT updated_at FROM records;",
         columns = listOf(column("updated_at", type = "timestamptz", notNull = false)),
       )
-      val kotlinType = statement.resultRowShape.kotlinType!!
+      val kotlinType = statement.mappedRow.rowType
       assertThat(kotlinType.isNullable).isTrue()
       assertThat(kotlinType).isEqualTo(Instant::class.asTypeName().copy(nullable = true))
     }
@@ -373,7 +373,7 @@ class ColumnTypeMappingTest {
         "SELECT updated_at FROM records;",
         columns = listOf(column("updated_at", type = "timestamptz", notNull = true)),
       )
-      val kotlinType = statement.resultRowShape.kotlinType!!
+      val kotlinType = statement.mappedRow.rowType
       assertThat(kotlinType.isNullable).isFalse()
       assertThat(kotlinType).isEqualTo(Instant::class.asTypeName())
     }
@@ -387,7 +387,7 @@ class ColumnTypeMappingTest {
         "SELECT id FROM users;",
         columns = listOf(column("id", type = "uuid")),
       )
-      assertThat(statement.resultRowShape.kotlinType)
+      assertThat(statement.mappedRow.rowType)
         .isEqualTo(UUID::class.asTypeName())
     }
 
@@ -397,7 +397,7 @@ class ColumnTypeMappingTest {
         "SELECT id FROM users;",
         columns = listOf(column("id", type = "pg_catalog.uuid")),
       )
-      assertThat(statement.resultRowShape.kotlinType)
+      assertThat(statement.mappedRow.rowType)
         .isEqualTo(UUID::class.asTypeName())
     }
 
@@ -407,7 +407,7 @@ class ColumnTypeMappingTest {
         "SELECT id FROM users;",
         columns = listOf(column("id", type = "uuid", notNull = false)),
       )
-      val kotlinType = statement.resultRowShape.kotlinType!!
+      val kotlinType = statement.mappedRow.rowType
       assertThat(kotlinType.isNullable).isTrue()
       assertThat(kotlinType).isEqualTo(UUID::class.asTypeName().copy(nullable = true))
     }
@@ -418,7 +418,7 @@ class ColumnTypeMappingTest {
         "SELECT id FROM users;",
         columns = listOf(column("id", type = "uuid", notNull = true)),
       )
-      val kotlinType = statement.resultRowShape.kotlinType!!
+      val kotlinType = statement.mappedRow.rowType
       assertThat(kotlinType.isNullable).isFalse()
       assertThat(kotlinType).isEqualTo(UUID::class.asTypeName())
     }
@@ -432,7 +432,7 @@ class ColumnTypeMappingTest {
         "SELECT data FROM files;",
         columns = listOf(column("data", type = "bytea")),
       )
-      assertThat(statement.resultRowShape.kotlinType)
+      assertThat(statement.mappedRow.rowType)
         .isEqualTo(ByteArray::class.asTypeName())
     }
 
@@ -442,7 +442,7 @@ class ColumnTypeMappingTest {
         "SELECT data FROM files;",
         columns = listOf(column("data", type = "pg_catalog.bytea")),
       )
-      assertThat(statement.resultRowShape.kotlinType)
+      assertThat(statement.mappedRow.rowType)
         .isEqualTo(ByteArray::class.asTypeName())
     }
 
@@ -452,7 +452,7 @@ class ColumnTypeMappingTest {
         "SELECT data FROM files;",
         columns = listOf(column("data", type = "bytea", notNull = false)),
       )
-      val kotlinType = statement.resultRowShape.kotlinType!!
+      val kotlinType = statement.mappedRow.rowType
       assertThat(kotlinType.isNullable).isTrue()
       assertThat(kotlinType).isEqualTo(ByteArray::class.asTypeName().copy(nullable = true))
     }
@@ -463,7 +463,7 @@ class ColumnTypeMappingTest {
         "SELECT data FROM files;",
         columns = listOf(column("data", type = "bytea", notNull = true)),
       )
-      val kotlinType = statement.resultRowShape.kotlinType!!
+      val kotlinType = statement.mappedRow.rowType
       assertThat(kotlinType.isNullable).isFalse()
       assertThat(kotlinType).isEqualTo(ByteArray::class.asTypeName())
     }
@@ -477,7 +477,7 @@ class ColumnTypeMappingTest {
         "SELECT data FROM files;",
         columns = listOf(column("data", type = "oid")),
       )
-      assertThat(statement.resultRowShape.kotlinType)
+      assertThat(statement.mappedRow.rowType)
         .isEqualTo(Blob::class.asTypeName())
     }
 
@@ -487,7 +487,7 @@ class ColumnTypeMappingTest {
         "SELECT data FROM files;",
         columns = listOf(column("data", type = "pg_catalog.oid")),
       )
-      assertThat(statement.resultRowShape.kotlinType)
+      assertThat(statement.mappedRow.rowType)
         .isEqualTo(Blob::class.asTypeName())
     }
 
@@ -497,7 +497,7 @@ class ColumnTypeMappingTest {
         "SELECT data FROM files;",
         columns = listOf(column("data", type = "oid", notNull = false)),
       )
-      val kotlinType = statement.resultRowShape.kotlinType!!
+      val kotlinType = statement.mappedRow.rowType
       assertThat(kotlinType.isNullable).isTrue()
       assertThat(kotlinType).isEqualTo(Blob::class.asTypeName().copy(nullable = true))
     }
@@ -508,7 +508,7 @@ class ColumnTypeMappingTest {
         "SELECT data FROM files;",
         columns = listOf(column("data", type = "oid", notNull = true)),
       )
-      val kotlinType = statement.resultRowShape.kotlinType!!
+      val kotlinType = statement.mappedRow.rowType
       assertThat(kotlinType.isNullable).isFalse()
       assertThat(kotlinType).isEqualTo(Blob::class.asTypeName())
     }
@@ -525,7 +525,7 @@ class ColumnTypeMappingTest {
           "SELECT flags FROM settings;",
           columns = listOf(column("flags", type = "bool", isArray = true)),
         )
-        assertThat(statement.resultRowShape.kotlinType)
+        assertThat(statement.mappedRow.rowType)
           .isEqualTo(ARRAY.parameterizedBy(Boolean::class.asTypeName().copy(nullable = true)))
       }
 
@@ -535,7 +535,7 @@ class ColumnTypeMappingTest {
           "SELECT values FROM data;",
           columns = listOf(column("values", type = "int2", isArray = true)),
         )
-        assertThat(statement.resultRowShape.kotlinType)
+        assertThat(statement.mappedRow.rowType)
           .isEqualTo(ARRAY.parameterizedBy(Short::class.asTypeName().copy(nullable = true)))
       }
 
@@ -545,7 +545,7 @@ class ColumnTypeMappingTest {
           "SELECT tags FROM post;",
           columns = listOf(column("tags", type = "int4", isArray = true)),
         )
-        assertThat(statement.resultRowShape.kotlinType)
+        assertThat(statement.mappedRow.rowType)
           .isEqualTo(ARRAY.parameterizedBy(Int::class.asTypeName().copy(nullable = true)))
       }
 
@@ -555,7 +555,7 @@ class ColumnTypeMappingTest {
           "SELECT ids FROM batch;",
           columns = listOf(column("ids", type = "int8", isArray = true)),
         )
-        assertThat(statement.resultRowShape.kotlinType)
+        assertThat(statement.mappedRow.rowType)
           .isEqualTo(ARRAY.parameterizedBy(Long::class.asTypeName().copy(nullable = true)))
       }
 
@@ -565,7 +565,7 @@ class ColumnTypeMappingTest {
           "SELECT measurements FROM sensor;",
           columns = listOf(column("measurements", type = "float4", isArray = true)),
         )
-        assertThat(statement.resultRowShape.kotlinType)
+        assertThat(statement.mappedRow.rowType)
           .isEqualTo(ARRAY.parameterizedBy(Float::class.asTypeName().copy(nullable = true)))
       }
 
@@ -575,7 +575,7 @@ class ColumnTypeMappingTest {
           "SELECT coordinates FROM location;",
           columns = listOf(column("coordinates", type = "float8", isArray = true)),
         )
-        assertThat(statement.resultRowShape.kotlinType)
+        assertThat(statement.mappedRow.rowType)
           .isEqualTo(ARRAY.parameterizedBy(Double::class.asTypeName().copy(nullable = true)))
       }
 
@@ -585,7 +585,7 @@ class ColumnTypeMappingTest {
           "SELECT owner_ids FROM object;",
           columns = listOf(column("owner_ids", type = "oid", isArray = true)),
         )
-        assertThat(statement.resultRowShape.kotlinType)
+        assertThat(statement.mappedRow.rowType)
           .isEqualTo(ARRAY.parameterizedBy(Long::class.asTypeName().copy(nullable = true)))
       }
 
@@ -595,7 +595,7 @@ class ColumnTypeMappingTest {
           "SELECT owner_ids FROM object;",
           columns = listOf(column("owner_ids", type = "pg_catalog.oid", isArray = true)),
         )
-        assertThat(statement.resultRowShape.kotlinType)
+        assertThat(statement.mappedRow.rowType)
           .isEqualTo(ARRAY.parameterizedBy(Long::class.asTypeName().copy(nullable = true)))
       }
     }
@@ -608,7 +608,7 @@ class ColumnTypeMappingTest {
           "SELECT tags FROM post;",
           columns = listOf(column("tags", type = "text", isArray = true)),
         )
-        assertThat(statement.resultRowShape.kotlinType)
+        assertThat(statement.mappedRow.rowType)
           .isEqualTo(ARRAY.parameterizedBy(String::class.asTypeName().copy(nullable = true)))
       }
 
@@ -618,7 +618,7 @@ class ColumnTypeMappingTest {
           "SELECT labels FROM item;",
           columns = listOf(column("labels", type = "varchar", isArray = true)),
         )
-        assertThat(statement.resultRowShape.kotlinType)
+        assertThat(statement.mappedRow.rowType)
           .isEqualTo(ARRAY.parameterizedBy(String::class.asTypeName().copy(nullable = true)))
       }
 
@@ -628,7 +628,7 @@ class ColumnTypeMappingTest {
           "SELECT user_ids FROM group;",
           columns = listOf(column("user_ids", type = "uuid", isArray = true)),
         )
-        assertThat(statement.resultRowShape.kotlinType)
+        assertThat(statement.mappedRow.rowType)
           .isEqualTo(ARRAY.parameterizedBy(UUID::class.asTypeName().copy(nullable = true)))
       }
 
@@ -638,7 +638,7 @@ class ColumnTypeMappingTest {
           "SELECT holidays FROM calendar;",
           columns = listOf(column("holidays", type = "date", isArray = true)),
         )
-        assertThat(statement.resultRowShape.kotlinType)
+        assertThat(statement.mappedRow.rowType)
           .isEqualTo(ARRAY.parameterizedBy(LocalDate::class.asTypeName().copy(nullable = true)))
       }
 
@@ -648,7 +648,7 @@ class ColumnTypeMappingTest {
           "SELECT meeting_times FROM schedule;",
           columns = listOf(column("meeting_times", type = "time", isArray = true)),
         )
-        assertThat(statement.resultRowShape.kotlinType)
+        assertThat(statement.mappedRow.rowType)
           .isEqualTo(ARRAY.parameterizedBy(LocalTime::class.asTypeName().copy(nullable = true)))
       }
 
@@ -658,7 +658,7 @@ class ColumnTypeMappingTest {
           "SELECT event_times FROM schedule;",
           columns = listOf(column("event_times", type = "timetz", isArray = true)),
         )
-        assertThat(statement.resultRowShape.kotlinType)
+        assertThat(statement.mappedRow.rowType)
           .isEqualTo(ARRAY.parameterizedBy(OffsetTime::class.asTypeName().copy(nullable = true)))
       }
 
@@ -668,7 +668,7 @@ class ColumnTypeMappingTest {
           "SELECT created_dates FROM audit;",
           columns = listOf(column("created_dates", type = "timestamp", isArray = true)),
         )
-        assertThat(statement.resultRowShape.kotlinType)
+        assertThat(statement.mappedRow.rowType)
           .isEqualTo(ARRAY.parameterizedBy(LocalDateTime::class.asTypeName().copy(nullable = true)))
       }
 
@@ -678,7 +678,7 @@ class ColumnTypeMappingTest {
           "SELECT updated_dates FROM audit;",
           columns = listOf(column("updated_dates", type = "timestamptz", isArray = true)),
         )
-        assertThat(statement.resultRowShape.kotlinType)
+        assertThat(statement.mappedRow.rowType)
           .isEqualTo(ARRAY.parameterizedBy(Instant::class.asTypeName().copy(nullable = true)))
       }
     }
@@ -691,7 +691,7 @@ class ColumnTypeMappingTest {
           "SELECT tags FROM post;",
           columns = listOf(column("tags", type = "int4", notNull = false, isArray = true)),
         )
-        val kotlinType = statement.resultRowShape.kotlinType!!
+        val kotlinType = statement.mappedRow.rowType
         assertThat(kotlinType.isNullable).isTrue()
         assertThat(kotlinType)
           .isEqualTo(ARRAY.parameterizedBy(Int::class.asTypeName().copy(nullable = true)).copy(nullable = true))
@@ -703,7 +703,7 @@ class ColumnTypeMappingTest {
           "SELECT tags FROM post;",
           columns = listOf(column("tags", type = "int4", notNull = true, isArray = true)),
         )
-        val kotlinType = statement.resultRowShape.kotlinType!!
+        val kotlinType = statement.mappedRow.rowType
         assertThat(kotlinType.isNullable).isFalse()
         assertThat(kotlinType).isEqualTo(ARRAY.parameterizedBy(Int::class.asTypeName().copy(nullable = true)))
       }
@@ -714,7 +714,7 @@ class ColumnTypeMappingTest {
           "SELECT labels FROM item;",
           columns = listOf(column("labels", type = "text", notNull = false, isArray = true)),
         )
-        val kotlinType = statement.resultRowShape.kotlinType!!
+        val kotlinType = statement.mappedRow.rowType
         assertThat(kotlinType.isNullable).isTrue()
         assertThat(kotlinType)
           .isEqualTo(ARRAY.parameterizedBy(String::class.asTypeName().copy(nullable = true)).copy(nullable = true))
@@ -726,7 +726,7 @@ class ColumnTypeMappingTest {
           "SELECT labels FROM item;",
           columns = listOf(column("labels", type = "text", notNull = true, isArray = true)),
         )
-        val kotlinType = statement.resultRowShape.kotlinType!!
+        val kotlinType = statement.mappedRow.rowType
         assertThat(kotlinType.isNullable).isFalse()
         assertThat(kotlinType).isEqualTo(ARRAY.parameterizedBy(String::class.asTypeName().copy(nullable = true)))
       }
@@ -737,7 +737,7 @@ class ColumnTypeMappingTest {
           "SELECT owner_ids FROM object;",
           columns = listOf(column("owner_ids", type = "oid", notNull = false, isArray = true)),
         )
-        val kotlinType = statement.resultRowShape.kotlinType!!
+        val kotlinType = statement.mappedRow.rowType
         assertThat(kotlinType.isNullable).isTrue()
         assertThat(kotlinType)
           .isEqualTo(ARRAY.parameterizedBy(Long::class.asTypeName().copy(nullable = true)).copy(nullable = true))
@@ -749,7 +749,7 @@ class ColumnTypeMappingTest {
           "SELECT owner_ids FROM object;",
           columns = listOf(column("owner_ids", type = "oid", notNull = true, isArray = true)),
         )
-        val kotlinType = statement.resultRowShape.kotlinType!!
+        val kotlinType = statement.mappedRow.rowType
         assertThat(kotlinType.isNullable).isFalse()
         assertThat(kotlinType).isEqualTo(ARRAY.parameterizedBy(Long::class.asTypeName().copy(nullable = true)))
       }
@@ -1338,7 +1338,7 @@ class ColumnTypeMappingTest {
         columns = listOf(column("current_mood", type = "mood")),
         catalog = enumCatalog,
       )
-      val kotlinType = statement.resultRowShape.kotlinType!!
+      val kotlinType = statement.mappedRow.rowType
       assertThat(kotlinType.isNullable).isFalse()
       assertThat(kotlinType).isEqualTo(ClassName("test", "Mood"))
     }
@@ -1350,7 +1350,7 @@ class ColumnTypeMappingTest {
         columns = listOf(column("previous_mood", type = "mood", notNull = false)),
         catalog = enumCatalog,
       )
-      val kotlinType = statement.resultRowShape.kotlinType!!
+      val kotlinType = statement.mappedRow.rowType
       assertThat(kotlinType.isNullable).isTrue()
       assertThat(kotlinType).isEqualTo(ClassName("test", "Mood").copy(nullable = true))
     }
@@ -1362,7 +1362,7 @@ class ColumnTypeMappingTest {
         columns = listOf(column("moods", type = "mood", isArray = true, notNull = false)),
         catalog = enumCatalog,
       )
-      val kotlinType = statement.resultRowShape.kotlinType!!
+      val kotlinType = statement.mappedRow.rowType
       // Column is nullable, so the array itself is nullable. Elements are always nullable.
       assertThat(kotlinType.isNullable).isTrue()
       assertThat(kotlinType.toString()).isEqualTo("kotlin.Array<test.Mood?>?")
@@ -1375,7 +1375,7 @@ class ColumnTypeMappingTest {
         columns = listOf(column("moods", type = "mood", isArray = true, notNull = true)),
         catalog = enumCatalog,
       )
-      val kotlinType = statement.resultRowShape.kotlinType!!
+      val kotlinType = statement.mappedRow.rowType
       assertThat(kotlinType.isNullable).isFalse()
       assertThat(kotlinType.toString()).isEqualTo("kotlin.Array<test.Mood?>")
     }
@@ -1486,7 +1486,7 @@ class ColumnTypeMappingTest {
         columns = listOf(column("email", type = "email")),
         catalog = domainCatalog,
       )
-      val kotlinType = statement.resultRowShape.kotlinType!!
+      val kotlinType = statement.mappedRow.rowType
       assertThat(kotlinType.isNullable).isFalse()
       assertThat(kotlinType).isEqualTo(ClassName("test", "Email"))
     }
@@ -1498,7 +1498,7 @@ class ColumnTypeMappingTest {
         columns = listOf(column("age", type = "positive_integer")),
         catalog = domainCatalog,
       )
-      val kotlinType = statement.resultRowShape.kotlinType!!
+      val kotlinType = statement.mappedRow.rowType
       assertThat(kotlinType.isNullable).isFalse()
       assertThat(kotlinType).isEqualTo(ClassName("test", "PositiveInteger"))
     }
@@ -1510,7 +1510,7 @@ class ColumnTypeMappingTest {
         columns = listOf(column("age", type = "positive_integer", notNull = false)),
         catalog = domainCatalog,
       )
-      val kotlinType = statement.resultRowShape.kotlinType!!
+      val kotlinType = statement.mappedRow.rowType
       assertThat(kotlinType.isNullable).isTrue()
       assertThat(kotlinType).isEqualTo(ClassName("test", "PositiveInteger").copy(nullable = true))
     }
@@ -1522,7 +1522,7 @@ class ColumnTypeMappingTest {
         columns = listOf(column("emails", type = "email", isArray = true, notNull = false)),
         catalog = domainCatalog,
       )
-      val kotlinType = statement.resultRowShape.kotlinType!!
+      val kotlinType = statement.mappedRow.rowType
       assertThat(kotlinType.isNullable).isTrue()
       assertThat(kotlinType.toString()).isEqualTo("kotlin.Array<test.Email?>?")
     }
@@ -1534,7 +1534,7 @@ class ColumnTypeMappingTest {
         columns = listOf(column("emails", type = "email", isArray = true, notNull = true)),
         catalog = domainCatalog,
       )
-      val kotlinType = statement.resultRowShape.kotlinType!!
+      val kotlinType = statement.mappedRow.rowType
       assertThat(kotlinType.isNullable).isFalse()
       assertThat(kotlinType.toString()).isEqualTo("kotlin.Array<test.Email?>")
     }

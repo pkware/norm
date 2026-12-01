@@ -1,13 +1,10 @@
 package norm.generator
 
-import com.squareup.kotlinpoet.ClassName
 import com.squareup.kotlinpoet.CodeBlock
 import com.squareup.kotlinpoet.FunSpec
 import com.squareup.kotlinpoet.KModifier.ABSTRACT
 import com.squareup.kotlinpoet.LIST
-import com.squareup.kotlinpoet.LambdaTypeName
 import com.squareup.kotlinpoet.MemberName
-import com.squareup.kotlinpoet.ParameterSpec
 import com.squareup.kotlinpoet.ParameterizedTypeName.Companion.parameterizedBy
 import com.squareup.kotlinpoet.TypeSpec
 import com.squareup.kotlinpoet.asClassName
@@ -73,11 +70,7 @@ private fun buildMapperDelegationBody(query: SqlStatement): CodeBlock {
   for (index in query.parameters.indices) {
     body.add("%N, ", query.getParameterName(index))
   }
-  if (query.resultRowShape.isComposedOfMultipleColumns) {
-    body.add("%L)", (query.resultRowShape.kotlinType!! as ClassName).constructorReference())
-  } else {
-    body.add("%L)", INPUT_VALUE_REFERENCE)
-  }
+  body.add("%L)", query.resultRowShape.requireMapped(query.command).defaultMapperReference)
   return body.build()
 }
 
@@ -134,22 +127,14 @@ private fun TypeSpec.Builder.addBatchWithReturnOverloads(query: SqlStatement) {
   )
 
   // Convenience overload: default batchSize + constructor reference mapper, concrete return type
-  val resultRowShape = query.resultRowShape
-  val concreteReturnType = checkNotNull(resultRowShape.kotlinType) {
-    "Expected a non-null kotlinType for batch-with-return query ${query.name}"
-  }
+  val resultRow = query.resultRowShape.requireMapped(query.command)
   val convenienceFunction = batchFunction.toBuilder().apply {
     parameters.removeLast() // batchSize
     parameters.removeLast() // mapper
     // Remove the T type variable — the concrete type is inferred from the mapper reference below.
     typeVariables.removeLast()
-    returns(LIST.parameterizedBy(concreteReturnType))
+    returns(LIST.parameterizedBy(resultRow.rowType))
     addBatchWithReturnKdoc(query, "Uses a batch size of %L.\n\n", BATCH_SIZE)
-    val mapperRef = if (resultRowShape.isComposedOfMultipleColumns) {
-      (concreteReturnType as ClassName).constructorReference()
-    } else {
-      INPUT_VALUE_REFERENCE
-    }
     addCode(
       CodeBlock.builder()
         .add("return %N(", batchFunction)
@@ -158,7 +143,7 @@ private fun TypeSpec.Builder.addBatchWithReturnOverloads(query: SqlStatement) {
             add("%N, ", parameter)
           }
         }
-        .add("%L, %L)", mapperRef, BATCH_SIZE)
+        .add("%L, %L)", resultRow.defaultMapperReference, BATCH_SIZE)
         .build(),
     )
   }
@@ -188,38 +173,15 @@ private fun FunSpec.Builder.addBatchWithReturnKdoc(
  * runtime.
  */
 private fun TypeSpec.Builder.addDynamicInterfaceMethods(query: SqlStatement) {
-  val dynamicName = "${query.name}Dynamically"
-  val resultRowShape = query.resultRowShape
-  val mapperReturnType = resultRowShape.mapperReturnType
-
   // Abstract mapper function: fun <T : Any> queryNameDynamically(mapper: ...) -> Query<T>
-  val dynamicMapperFunction = FunSpec.builder(dynamicName)
-    .addTypeVariable(mapperReturnType)
-    .addParameter(
-      ParameterSpec(
-        MAPPER_PARAMETER_NAME,
-        LambdaTypeName.get(
-          parameters = resultRowShape.creationParameters.toTypedArray(),
-          returnType = mapperReturnType,
-        ),
-      ),
-    )
-    .returns(Command.NORM_QUERY.parameterizedBy(mapperReturnType))
-    .addModifiers(ABSTRACT)
-    .build()
-  addFunction(dynamicMapperFunction)
+  addFunction(dynamicFunction(query).addModifiers(ABSTRACT).build())
 
   // Simple function: fun queryNameDynamically(): Query<RowType> = queryNameDynamically(::RowType)
+  val resultRow = query.resultRowShape.requireMapped(query.command)
+  val dynamicName = "${query.name}Dynamically"
   val dynamicSimpleFunction = FunSpec.builder(dynamicName)
-    .returns(Command.NORM_QUERY.parameterizedBy(resultRowShape.kotlinType!!))
-  val simpleFunctionBody = CodeBlock.builder()
-    .add("return %N(", dynamicName)
-  if (resultRowShape.isComposedOfMultipleColumns) {
-    simpleFunctionBody.add("%L)", (resultRowShape.kotlinType as ClassName).constructorReference())
-  } else {
-    simpleFunctionBody.add("%L)", INPUT_VALUE_REFERENCE)
-  }
-  dynamicSimpleFunction.addCode(simpleFunctionBody.build())
+    .returns(Command.NORM_QUERY.parameterizedBy(resultRow.rowType))
+    .addCode("return %N(%L)", dynamicName, resultRow.defaultMapperReference)
   addFunction(dynamicSimpleFunction.build())
 }
 
@@ -239,17 +201,13 @@ private fun FunSpec.Builder.addStandardKdoc(query: SqlStatement, extraFormat: St
   // the same containsUnescapableBlockCommentDelimiter guard, so the two KDoc blocks never disagree
   // about whether the query can be rendered faithfully.
   if (!containsUnescapableBlockCommentDelimiter(query.sql)) {
-    // Sized to markdownFenceDelimiter(query.sql), one backtick longer than any run already in the
-    // query, so a query containing its own line of 3+ backticks cannot be mistaken for this fence's
-    // closing line.
-    val fence = markdownFenceDelimiter(query.sql)
-    addKdoc("%Lsql\n%L\n%L\n\n", fence, query.sql, fence)
+    addKdoc("%L\n\n", markdownSqlFence(query.sql))
   }
   if (extraFormat != null) {
     addKdoc(extraFormat, *extraArgs)
   }
-  for ((index, parameter) in query.parameters.withIndex()) {
-    val comment = parameter.column!!.comment
+  for ((index, column) in query.parameterColumns.withIndex()) {
+    val comment = column.comment
     if (comment.isNotEmpty()) {
       // Consecutive `@param` lines share one CommonMark paragraph (joined by "\n", never a blank
       // line), so a stray, unpaired backtick in one comment could pair with a backtick in a later
@@ -285,16 +243,6 @@ private fun FunSpec.Builder.addBatchKdoc(query: SqlStatement, extraFormat: Strin
     MemberName(Statement::class.asClassName(), "EXECUTE_FAILED"),
   )
 }
-
-/**
- * Reference to a runtime method that returns the input value.
- *
- * Using this is more readable than using an inline lamda at each call site, and lets the JIT inline sooner.
- *
- * Not to be confused with `norm.ColumnValue` ([COLUMN_VALUE_CLASS_NAME]) — that's the public runtime
- * type wrapping an overridable-default column's parameter; this is an internal mapper-reference helper.
- */
-private val INPUT_VALUE_REFERENCE = MemberName(RUNTIME_PACKAGE, "inputValue").reference()
 
 /**
  * Default batch size to use.

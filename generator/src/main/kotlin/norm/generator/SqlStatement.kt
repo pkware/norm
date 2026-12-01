@@ -1,7 +1,10 @@
 package norm.generator
 
 import com.squareup.kotlinpoet.ANY
+import com.squareup.kotlinpoet.ClassName
 import com.squareup.kotlinpoet.CodeBlock
+import com.squareup.kotlinpoet.LambdaTypeName
+import com.squareup.kotlinpoet.MemberName
 import com.squareup.kotlinpoet.ParameterSpec
 import com.squareup.kotlinpoet.TypeName
 import com.squareup.kotlinpoet.TypeVariableName
@@ -33,6 +36,11 @@ internal class SqlStatement(
    * Kotlin type, including nullability, of the entry at the same index in [parameters].
    */
   val parameterTypes: List<TypeName>
+
+  /**
+   * Column metadata of the entry at the same index in [parameters].
+   */
+  val parameterColumns: List<Column>
 
   /**
    * Command applied to the SQL statement.
@@ -202,7 +210,8 @@ internal class SqlStatement(
     }
     parameters = unique
     parameterBindings = bindings
-    parameterTypes = unique.map { typeRepository.resolveColumnType(it.column!!) }
+    parameterColumns = unique.map { it.column!! }
+    parameterTypes = parameterColumns.map(typeRepository::resolveColumnType)
 
     optionalParameterIndices = parameters.indices.filter { index ->
       parameters[index].number in query.overridableDefaultParameterPositions
@@ -236,16 +245,12 @@ internal class SqlStatement(
     val queryResults = query.columns
     return if (queryResults.isEmpty()) {
       // The query doesn't return anything
-      ReturnType(null, emptyList())
+      ReturnType.NoRows
     } else if (queryResults.size == 1 && queryResults.first().embedTable == null) {
       // The query returns a single column, so no wrapper is needed
       val column = queryResults.first()
       val columnType = typeRepository.resolveColumnType(column)
-      ReturnType(
-        columnType,
-        listOf(typeRepository.resolveMappableType(column).resultSetAction(1)),
-        listOf(ParameterSpec(column.name, columnType)),
-      )
+      ReturnType.Scalar(columnType, typeRepository.resolveMappableType(column).resultSetAction(1), column.name)
     } else if (isSingleTableStarProjection) {
       // The query is a star projection (eg SELECT * ...). Return a model of the table.
       typeRepository.getTypeProjectionForTable(starProjectionTable!!)
@@ -267,32 +272,112 @@ internal class SqlStatement(
 }
 
 /**
- * Details about the return type of a Kotlin function representing a [SqlStatement].
- *
- * @property kotlinType The base Kotlin type. For example, `Person` or `String`. This does not take into account
- * the query's arity - for that, see [Command]. If `null`, the statement does not return any values.
- * @property builder Code to build the [kotlinType]. Assume a [ResultSet] is the receiver.
- * @property creationParameters Inputs to a function (constructor, mapper, etc.) able to create a [kotlinType].
+ * Shape of a single row produced by a [SqlStatement], before [Command] applies the query's arity.
  */
-internal data class ReturnType(
-  val kotlinType: TypeName?,
-  val builder: List<CodeBlock>,
-  val creationParameters: List<ParameterSpec> = emptyList(),
-) {
+internal sealed interface ReturnType {
 
   /**
-   * The KotlinPoet type to use as the return value when defining a mapper function capable of producing this
-   * [ReturnType].
+   * The statement does not produce rows.
+   */
+  data object NoRows : ReturnType
+
+  /**
+   * A row that a mapper function turns into a value of type [rowType].
+   */
+  sealed interface Mapped : ReturnType {
+
+    /**
+     * The base Kotlin type. For example, `Person` or `String`.
+     */
+    val rowType: TypeName
+
+    /**
+     * Code that reads each entry of [parameters] from a [ResultSet] receiver.
+     */
+    val reads: List<CodeBlock>
+
+    /**
+     * Inputs to a function (constructor, mapper, etc.) able to create a [rowType].
+     */
+    val parameters: List<ParameterSpec>
+
+    /**
+     * Mapper function that creates a [rowType] from [parameters]. It is a constructor reference when a class takes
+     * several parameters and the runtime's `inputValue` otherwise.
+     */
+    val defaultMapperReference: CodeBlock
+
+    /**
+     * The KotlinPoet type to use as the return value when defining a mapper function capable of producing this
+     * [ReturnType].
+     *
+     * A mapper function is any that produces a type `T` from a [ResultSet].
+     */
+    val mapperReturnType: TypeVariableName get() = TypeVariableName("T", ANY.copy(rowType.isNullable))
+
+    /**
+     * Lambda parameter of a function that maps a [ResultSet] row to [mapperReturnType].
+     */
+    val mapperParameter: ParameterSpec
+      get() = ParameterSpec(
+        MAPPER_PARAMETER_NAME,
+        LambdaTypeName.get(parameters = parameters.toTypedArray(), returnType = mapperReturnType),
+      )
+  }
+
+  /**
+   * A row consisting of one column, represented by the column's own type.
    *
-   * A mapper function is any that produces a type `T` from a [ResultSet].
+   * @property type Kotlin type of the column.
+   * @property read Reads the column at JDBC position 1.
+   * @property parameterName name of the column, used as the mapper lambda's parameter name.
    */
-  val mapperReturnType = TypeVariableName("T", ANY.copy(kotlinType?.isNullable == true))
+  data class Scalar(val type: TypeName, val read: CodeBlock, val parameterName: String) : Mapped {
+    override val rowType: TypeName get() = type
+    override val reads: List<CodeBlock> get() = listOf(read)
+    override val parameters: List<ParameterSpec> get() = listOf(ParameterSpec(parameterName, type))
+    override val defaultMapperReference: CodeBlock get() = INPUT_VALUE_REFERENCE
+  }
 
   /**
-   * Indicates that the [ReturnType] will be represented by a Java `Object`.
+   * A row represented by a generated class with one property per column.
+   *
+   * @property className The generated class.
+   * @property reads One read per entry of [parameters].
+   * @property parameters Constructor parameters of [className].
    */
-  val isComposedOfMultipleColumns get() = creationParameters.size > 1
+  data class Row(
+    val className: ClassName,
+    override val reads: List<CodeBlock>,
+    override val parameters: List<ParameterSpec>,
+  ) : Mapped {
+    override val rowType: TypeName get() = className
+    override val defaultMapperReference: CodeBlock
+      get() = if (parameters.size > 1) className.constructorReference() else INPUT_VALUE_REFERENCE
+  }
+
+  /**
+   * Narrows this shape to one that produces rows.
+   *
+   * @param command the command that needs rows to produce its return type.
+   * @throws IllegalArgumentException if this is [NoRows].
+   */
+  @Throws(IllegalArgumentException::class)
+  fun requireMapped(command: Command): Mapped = when (this) {
+    is Mapped -> this
+    NoRows -> throw IllegalArgumentException("A DML statement marked as $command doesn't return anything")
+  }
 }
+
+/**
+ * Reference to a runtime method that returns the input value.
+ *
+ * Using this is more readable than using an inline lamda at each call site, and lets the JIT inline sooner.
+ *
+ * Not to be confused with `norm.ColumnValue` ([COLUMN_VALUE_CLASS_NAME]) — that's the public runtime
+ * type wrapping an overridable-default column's parameter; this is an internal mapper-reference helper.
+ */
+private val INPUT_VALUE_REFERENCE = MemberName(RUNTIME_PACKAGE, "inputValue").reference()
 
 /**
  * Maps a single JDBC `?` placeholder to the [SqlStatement] parameter that provides its value.
