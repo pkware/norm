@@ -63,8 +63,10 @@ class NodeTreeProvenanceScopeSweepTest {
       val sql = case.toSql()
       val actualValue = groundTruthValue(sql)
       val nodeTree = nodeTreeFor(sql)
-      val provenance = NodeTreeProvenanceResolver().resolveColumnProvenance(nodeTree).getOrNull(1)
-      val emitted = provenance?.let { resolveNodeTreeProvenanceExpression(ParsedSql(sql), nodeTree, it) } ?: continue
+      val resolvedProvenance = NodeTreeProvenanceResolver().resolveColumnProvenance(nodeTree).getOrNull(1)
+      val emitted = resolvedProvenance?.let {
+        resolveNodeTreeProvenanceExpression(ParsedSql(sql), it.provenance, it.cteQueryBlock)
+      } ?: continue
       evaluatedNonNullCount++
       val evaluatedValue = evaluateExpression(emitted)
       if (evaluatedValue != actualValue) {

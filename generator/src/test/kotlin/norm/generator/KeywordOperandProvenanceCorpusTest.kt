@@ -70,9 +70,13 @@ internal class KeywordOperandProvenanceCorpusTest {
 
     withSchemaAndData { connection ->
       val nodeTree = probeNodeTree(connection, cteSql)
-      val provenance = NodeTreeProvenanceResolver().resolveColumnProvenance(nodeTree).single()
+      val resolvedProvenance = NodeTreeProvenanceResolver().resolveColumnProvenance(nodeTree).single()
         ?: error("expected a resolvable provenance for: $cteSql")
-      val resolved = resolveNodeTreeProvenanceExpression(ParsedSql(cteSql), nodeTree, provenance)
+      val resolved = resolveNodeTreeProvenanceExpression(
+        ParsedSql(cteSql),
+        resolvedProvenance.provenance,
+        resolvedProvenance.cteQueryBlock,
+      )
 
       assertThat(resolved).isNull()
     }
@@ -86,8 +90,10 @@ internal class KeywordOperandProvenanceCorpusTest {
 
     withSchemaAndData { connection ->
       val nodeTree = probeNodeTree(connection, cteSql)
-      val provenance = NodeTreeProvenanceResolver().resolveColumnProvenance(nodeTree).single()
-      val resolved = provenance?.let { resolveNodeTreeProvenanceExpression(ParsedSql(cteSql), nodeTree, it) }
+      val resolvedProvenance = NodeTreeProvenanceResolver().resolveColumnProvenance(nodeTree).single()
+      val resolved = resolvedProvenance?.let {
+        resolveNodeTreeProvenanceExpression(ParsedSql(cteSql), it.provenance, it.cteQueryBlock)
+      }
 
       assertThat(resolved).isNull()
     }

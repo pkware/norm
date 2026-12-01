@@ -206,7 +206,9 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
           directCteMergeSql = substitutedSql,
         ) ?: return null
         val provenance = NodeTreeProvenanceResolver().resolveColumnProvenance(nodeTree).map { columnProvenance ->
-          columnProvenance?.let { resolveNodeTreeProvenanceExpression(parsedSql, nodeTree, it) }
+          columnProvenance?.let {
+            resolveNodeTreeProvenanceExpression(parsedSql, it.provenance, it.cteQueryBlock)
+          }
         }
         val originalColumnNames = resolveOriginalColumnNames(nodeTree)
         nullability.mapIndexed { index, nullable ->

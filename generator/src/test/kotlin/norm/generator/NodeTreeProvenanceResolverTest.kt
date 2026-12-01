@@ -452,7 +452,7 @@ class NodeTreeProvenanceResolverTest {
   }
 
   private fun provenanceFor(@Language("PostgreSQL") ddl: String, @Language("PostgreSQL") sql: String) =
-    resolver.resolveColumnProvenance(nodeTreeFor(ddl, sql))
+    resolver.resolveColumnProvenance(nodeTreeFor(ddl, sql)).map { it?.provenance }
 
   /**
    * Builds the same `prosqlbody` node tree
