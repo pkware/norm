@@ -77,6 +77,14 @@ internal data class NodeTreeColumnProvenance(val hops: List<CteHop>, val bodyPos
 }
 
 /**
+ * A [provenance] together with the `:ctequery` block of the CTE its last hop names.
+ *
+ * @property provenance where the column's expression lives in the user's SQL text.
+ * @property cteQueryBlock the node-tree text of the body of the CTE [provenance]'s last hop names.
+ */
+internal data class ResolvedNodeTreeProvenance(val provenance: NodeTreeColumnProvenance, val cteQueryBlock: String)
+
+/**
  * Resolves each of a query's output columns to the CTE body position that expression was written
  * at, working entirely from the query's own parsed node tree.
  *
@@ -96,14 +104,14 @@ internal class NodeTreeProvenanceResolver(private val parser: PgNodeTreeParser =
 
   /**
    * Resolves every non-junk output column of [nodeTreeText], in `SELECT`/`RETURNING` order, to
-   * either its [NodeTreeColumnProvenance] or `null` (no CTE provenance for that column).
+   * either its [ResolvedNodeTreeProvenance] or `null` (no CTE provenance for that column).
    *
    * See [PgNodeTreeParser.resultProjection] for which list this reads.
    *
    * @return one entry per non-junk output column, in position order; every entry is `null` when
    *   [nodeTreeText]'s outermost statement has a top-level set operation.
    */
-  fun resolveColumnProvenance(nodeTreeText: String): List<NodeTreeColumnProvenance?> {
+  fun resolveColumnProvenance(nodeTreeText: String): List<ResolvedNodeTreeProvenance?> {
     val entries = parser.resultProjection(nodeTreeText).entries
     if (entries.isEmpty()) return emptyList()
     if (parser.hasSetOperations(nodeTreeText)) return entries.map { null }
@@ -118,7 +126,7 @@ internal class NodeTreeProvenanceResolver(private val parser: PgNodeTreeParser =
   }
 
   /**
-   * Resolves a single output column's [expression] to a [NodeTreeColumnProvenance].
+   * Resolves a single output column's [expression] to a [ResolvedNodeTreeProvenance].
    *
    * [expression] must be a bare [PgNodeExpression.Var]; any other shape is a real computed
    * expression with no CTE involved, so this returns `null` immediately.
@@ -144,7 +152,7 @@ internal class NodeTreeProvenanceResolver(private val parser: PgNodeTreeParser =
     queryBlock: String,
     scopeStack: CteScopeStack<Map<String, NodeTreeCteDefinition>>,
     rangeTables: MutableMap<String, Map<Int, RangeTableEntry>>,
-  ): NodeTreeColumnProvenance? {
+  ): ResolvedNodeTreeProvenance? {
     var currentQueryBlock = queryBlock
     var currentScopeStack = scopeStack
     var currentVar = expression as? PgNodeExpression.Var ?: return null
@@ -176,7 +184,7 @@ internal class NodeTreeProvenanceResolver(private val parser: PgNodeTreeParser =
             ?: return null
           val bodyVar = bodyEntry.expression as? PgNodeExpression.Var
           if (bodyVar == null || bodyVar.levelsUp != 0) {
-            return NodeTreeColumnProvenance(hops, resolvedPosition)
+            return ResolvedNodeTreeProvenance(NodeTreeColumnProvenance(hops, resolvedPosition), definition.queryBlock)
           }
           currentQueryBlock = definition.queryBlock
           val ownScope = parser.parseCteList(definition.queryBlock).associateBy { it.name }
@@ -184,7 +192,11 @@ internal class NodeTreeProvenanceResolver(private val parser: PgNodeTreeParser =
           currentVar = bodyVar
         }
         else ->
-          return if (hops.isEmpty()) null else NodeTreeColumnProvenance(hops, resolvedPosition!!)
+          return if (hops.isEmpty()) {
+            null
+          } else {
+            ResolvedNodeTreeProvenance(NodeTreeColumnProvenance(hops, resolvedPosition!!), currentQueryBlock)
+          }
       }
     }
   }

@@ -863,12 +863,12 @@ class NodeTreeProvenanceExpressionTest {
       // itself, only a designed one exercising the code path a bug would trigger. Synthetic
       // `pg_node_tree` fixtures are an established pattern for exactly this in this codebase already
       // (see PgNodeTreeParserTest).
-      val nodeTree =
-        "{QUERY :cteList ({COMMONTABLEEXPR :ctename c :ctequery {QUERY :targetList " +
+      val cteQueryBlock =
+        "{QUERY :targetList " +
           "({TARGETENTRY :expr {CONST :constvalue 1} :resno 1 :resname requested " +
           ":ressortgroupref 0 :resorigtbl 0 :resorigcol 0 :resjunk false} " +
           "{TARGETENTRY :expr {CONST :constvalue 2} :resno 2 :resname mismatch_here " +
-          ":ressortgroupref 0 :resorigtbl 0 :resorigcol 0 :resjunk false})}})}"
+          ":ressortgroupref 0 :resorigtbl 0 :resorigcol 0 :resjunk false})}"
       // The SQL text's own position 2 is aliased "totally_different" -- a real, correctly-formed
       // alias -- but the (hand-crafted) node tree says PostgreSQL's real resname there is
       // "mismatch_here" instead, simulating exactly what a text mis-parse would look like. Position
@@ -880,7 +880,7 @@ class NodeTreeProvenanceExpressionTest {
       """.trimIndent()
       val provenance = NodeTreeColumnProvenance("c", bodyPosition = 1)
 
-      assertThat(resolveNodeTreeProvenanceExpression(ParsedSql(sql), nodeTree, provenance)).isNull()
+      assertThat(resolveNodeTreeProvenanceExpression(ParsedSql(sql), provenance, cteQueryBlock)).isNull()
     }
   }
 
@@ -1118,10 +1118,11 @@ class NodeTreeProvenanceExpressionTest {
       """.trimIndent()
 
       val nodeTree = nodeTreeFor(ddl, substitutedForNodeTree)
-      val provenance = NodeTreeProvenanceResolver().resolveColumnProvenance(nodeTree).single()
+      val resolved = NodeTreeProvenanceResolver().resolveColumnProvenance(nodeTree).single()
         ?: error("expected a resolvable provenance for this shape")
 
-      val expression = resolveNodeTreeProvenanceExpression(ParsedSql(original), nodeTree, provenance)
+      val expression =
+        resolveNodeTreeProvenanceExpression(ParsedSql(original), resolved.provenance, resolved.cteQueryBlock)
 
       assertThat(expression).isEqualTo("UPPER(description) || ?")
     }
@@ -1133,9 +1134,9 @@ class NodeTreeProvenanceExpressionTest {
     columnIndex: Int = 0,
   ): String? {
     val nodeTree = nodeTreeFor(ddl, sql)
-    val provenance = NodeTreeProvenanceResolver().resolveColumnProvenance(nodeTree).getOrNull(columnIndex)
+    val resolved = NodeTreeProvenanceResolver().resolveColumnProvenance(nodeTree).getOrNull(columnIndex)
       ?: return null
-    return resolveNodeTreeProvenanceExpression(ParsedSql(sql), nodeTree, provenance)
+    return resolveNodeTreeProvenanceExpression(ParsedSql(sql), resolved.provenance, resolved.cteQueryBlock)
   }
 
   /**
