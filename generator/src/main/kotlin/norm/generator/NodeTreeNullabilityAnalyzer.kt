@@ -11,43 +11,9 @@ internal const val MAX_EXPRESSION_DEPTH = 100
  * expression via [isNonNull]. This covers outer-join-induced nullability (VAR nodes with
  * non-empty `varnullingrels`), aggregate nullability, strict-function propagation, and more.
  *
- * @property isStrict Returns `true` if the function or operator with the given OID is strict (returns
- *   `null` when any argument is `null`). Used for [isNonNull] evaluation of [PgNodeExpression.FuncExpr],
- *   [PgNodeExpression.OpExpr], [PgNodeExpression.ScalarArrayOpExpr], and [PgNodeExpression.WindowFunc].
- * @property hasNonNullInitialValue Returns `true` if the aggregate with the given OID has a non-null
- *   initial transition value (`agginitval IS NOT NULL` in `pg_aggregate`). Used for [isNonNull]
- *   evaluation of [PgNodeExpression.Aggref].
+ * @property functionFacts catalog facts keyed by `pg_proc` OID.
  * @property isSourceColumnNotNull Returns `true` if the source column identified by `varno` and
  *   `varattno` has a `NOT NULL` constraint. Used for [isNonNull] evaluation of [PgNodeExpression.Var].
- * @property isOuterJoinNullable Returns `true` if the given `nullingRelations` set indicates the column
- *   can be nulled by an outer join. Typically `true` when the set is non-empty.
- * @property isAlwaysNonNull Returns `true` for function OIDs that never return `null` for any
- *   combination of argument values, including when every argument is `null` (e.g. `concat`, which
- *   renders a `null` argument as an empty string) — but only for the ordinary (non-`VARIADIC`)
- *   calling form. `concat(VARIADIC arr)` is `null` when `arr` itself is `null` (PostgreSQL 16-18);
- *   `isNonNull`'s [PgNodeExpression.FuncExpr] branch checks [PgNodeExpression.FuncExpr.isVariadic]
- *   before trusting this callback for that form.
- * @property isNeverNullForNonNullInput Returns `true` for function/operator OIDs that are proven total
- *   on non-null input — every combination of non-null arguments produces a non-null result (an
- *   error is fine; only a silent `null` return disqualifies a candidate). `pg_proc.proisstrict`
- *   alone cannot answer this: strict only guarantees NULL-in => NULL-out, never the converse, so
- *   this must be checked alongside [isStrict], never as a substitute for it. Verified only for the
- *   ordinary, element-wise calling convention: `isNonNull`'s [PgNodeExpression.FuncExpr] branch
- *   never consults this parameter for a `VARIADIC` call, since the array argument being non-null
- *   says nothing about whether an element inside it is.
- * @property isLagLeadWithDefault Returns `true` for the 3-argument overloads of `lag` and `lead` window
- *   functions, which return non-null when both the value and default arguments are non-null.
- * @property isFoldableToConst Returns `true` for function/operator OIDs that are IMMUTABLE and not
- *   set-returning (`pg_proc.provolatile = 'i' AND NOT proretset`).
- * @property isNonNullIffFirstArgumentNonNull Returns `true` for function OIDs that are non-null if and
- *   only if their first argument is non-null, regardless of any other argument's nullability, in
- *   the ordinary (non-`VARIADIC`) calling form — used for [isNonNull] evaluation of
- *   [PgNodeExpression.FuncExpr] when [PgNodeExpression.FuncExpr.isVariadic] is `false`. Backs
- *   `concat_ws`: its first argument is the separator, and `concat_ws(null, 'x', 'y')` is `null`
- *   even though the later, individually-null-tolerant arguments are non-null (PostgreSQL 16-18).
- *   `concat_ws(',', VARIADIC arr)` is a different case this parameter's guarantee does not cover:
- *   it is `null` when `arr` itself is `null` even though the literal separator is non-null (the
- *   same holds on PostgreSQL 16-18).
  * @property hasGroupingSets `true` when the query block this analyzer evaluates uses GROUPING SETS,
  *   CUBE, or ROLLUP (see [PgNodeTreeParser.hasGroupingSets]). When `true`, [extractColumnNullability]
  *   forces a result column nullable when it is itself a grouping key, or when its expression is not
@@ -70,23 +36,15 @@ internal const val MAX_EXPRESSION_DEPTH = 100
  *   reference.
  */
 internal class NodeTreeNullabilityAnalyzer(
-  private val isStrict: (Int) -> Boolean,
-  private val hasNonNullInitialValue: (Int) -> Boolean,
+  private val functionFacts: FunctionNullabilityFacts,
   private val isSourceColumnNotNull: (varno: Int, varattno: Int) -> Boolean,
-  private val isOuterJoinNullable: (nullingRelations: Set<Int>) -> Boolean,
-  private val isAlwaysNonNull: (Int) -> Boolean = { false },
-  private val isNeverNullForNonNullInput: (Int) -> Boolean = { false },
-  private val isLagLeadWithDefault: (Int) -> Boolean = { false },
-  private val isFoldableToConst: (Int) -> Boolean = { false },
-  private val isNonNullIffFirstArgumentNonNull: (Int) -> Boolean = { false },
   private val isSubLinkSubqueryColumnNotNull: (subselectBlock: String) -> Boolean = { false },
   private val hasGroupingSets: Boolean = false,
   private val forceNewNullable: Boolean = false,
 ) {
 
   private val parser = PgNodeTreeParser()
-  private val groupingSetNullExtension =
-    GroupingSetNullExtension(isAlwaysNonNull, isNonNullIffFirstArgumentNonNull, isFoldableToConst)
+  private val groupingSetNullExtension = GroupingSetNullExtension(functionFacts)
 
   /**
    * Extracts per-column nullability from a `pg_node_tree` text using full expression evaluation.
@@ -153,7 +111,7 @@ internal class NodeTreeNullabilityAnalyzer(
   /**
    * Recursively evaluates whether [expression] is guaranteed non-null.
    *
-   * Uses the constructor-injected lookup functions to check strictness, aggregate initial values,
+   * Uses [functionFacts] and [isSourceColumnNotNull] to check strictness, aggregate initial values,
    * and source column nullability. A recursion [depth] guard prevents stack overflow on pathological
    * inputs; returns `false` (safe: nullable) when the depth limit is reached.
    *
@@ -177,13 +135,16 @@ internal class NodeTreeNullabilityAnalyzer(
         expression.levelsUp == 0 &&
           expression.returningType != PgNodeExpression.VAR_RETURNING_TYPE_OLD &&
           !(expression.returningType == PgNodeExpression.VAR_RETURNING_TYPE_NEW && forceNewNullable) &&
-          !isOuterJoinNullable(expression.nullingRelations) &&
+          expression.nullingRelations.isEmpty() &&
           isSourceColumnNotNull(expression.varno, expression.varattno)
 
       is PgNodeExpression.Const -> !expression.isNull
       is PgNodeExpression.FuncExpr ->
         if (expression.isVariadic) {
-          if (isAlwaysNonNull(expression.functionOid) || isNonNullIffFirstArgumentNonNull(expression.functionOid)) {
+          if (
+            functionFacts.isAlwaysNonNull(expression.functionOid) ||
+            functionFacts.isNonNullIffFirstArgumentNonNull(expression.functionOid)
+          ) {
             // VARIADIC passes the array argument itself as one value, not exploded into elements,
             // so both guarantees are unsound here as stated: concat(VARIADIC arr) and
             // concat_ws(',', VARIADIC arr) are both `null` when `arr` itself is `null` (PostgreSQL
@@ -200,32 +161,24 @@ internal class NodeTreeNullabilityAnalyzer(
             false
           }
         } else {
-          isAlwaysNonNull(expression.functionOid) ||
+          functionFacts.isAlwaysNonNull(expression.functionOid) ||
             (
-              isNonNullIffFirstArgumentNonNull(expression.functionOid) &&
+              functionFacts.isNonNullIffFirstArgumentNonNull(expression.functionOid) &&
                 expression.arguments.firstOrNull()?.let(recurse) == true
               ) ||
-            (
-              isStrict(expression.functionOid) &&
-                isNeverNullForNonNullInput(expression.functionOid) &&
-                expression.arguments.all(recurse)
-              )
+            isTotalOnNonNullInput(expression.functionOid, expression.arguments, recurse)
         }
 
       is PgNodeExpression.OpExpr ->
-        isStrict(expression.operatorFunctionOid) &&
-          isNeverNullForNonNullInput(expression.operatorFunctionOid) &&
-          expression.arguments.all(recurse)
+        isTotalOnNonNullInput(expression.operatorFunctionOid, expression.arguments, recurse)
 
       is PgNodeExpression.ScalarArrayOpExpr ->
-        isStrict(expression.operatorFunctionOid) &&
-          isNeverNullForNonNullInput(expression.operatorFunctionOid) &&
-          expression.arguments.all(recurse)
+        isTotalOnNonNullInput(expression.operatorFunctionOid, expression.arguments, recurse)
 
       is PgNodeExpression.CoalesceExpr -> expression.arguments.any(recurse)
       is PgNodeExpression.NullIfExpr -> false // can always return null
       is PgNodeExpression.MinMaxExpr -> expression.arguments.all(recurse)
-      is PgNodeExpression.Aggref -> hasNonNullInitialValue(expression.aggregateFunctionOid)
+      is PgNodeExpression.Aggref -> functionFacts.hasNonNullInitialValue(expression.aggregateFunctionOid)
       is PgNodeExpression.WindowFunc -> evaluateWindowFunc(expression, recurse)
       is PgNodeExpression.SubLink ->
         expression.subLinkType == PgNodeExpression.SUBLINK_TYPE_EXISTS ||
@@ -253,7 +206,7 @@ internal class NodeTreeNullabilityAnalyzer(
               ) &&
               expression.outerOperand?.let(recurse) == true &&
               expression.testExpressionOperatorOid?.let { operatorOid ->
-                isStrict(operatorOid) && isNeverNullForNonNullInput(operatorOid)
+                functionFacts.isStrict(operatorOid) && functionFacts.isNeverNullForNonNullInput(operatorOid)
               } == true &&
               expression.subselectBlock?.let(isSubLinkSubqueryColumnNotNull) == true
             )
@@ -291,21 +244,27 @@ internal class NodeTreeNullabilityAnalyzer(
   ): Boolean {
     if (expression.arguments.isEmpty()) return true
     // LAG/LEAD with 3 args (value, offset, default): non-null when value and default are non-null.
-    if (isLagLeadWithDefault(expression.windowFunctionOid) && expression.arguments.size >= 3) {
+    if (functionFacts.isLagLeadWithDefault(expression.windowFunctionOid) && expression.arguments.size >= 3) {
       return recurse(expression.arguments[0]) && recurse(expression.arguments[2])
     }
     // NTILE is strict and always returns non-null from non-null input, so it is on the
     // isNeverNullForNonNullInput safe-list. Other strict window functions (FIRST_VALUE,
     // LAST_VALUE, NTH_VALUE, LAG/LEAD 1-2 arg) can return `null` at frame boundaries and are
     // excluded by omission from that safe-list.
-    if (isStrict(expression.windowFunctionOid) &&
-      isNeverNullForNonNullInput(expression.windowFunctionOid) &&
-      expression.arguments.all(recurse)
-    ) {
-      return true
-    }
-    return false
+    return isTotalOnNonNullInput(expression.windowFunctionOid, expression.arguments, recurse)
   }
+
+  /**
+   * Returns `true` when [functionOid] is strict and total on non-null input, and every one of [arguments] is
+   * non-null.
+   */
+  private fun isTotalOnNonNullInput(
+    functionOid: Int,
+    arguments: List<PgNodeExpression>,
+    recurse: (PgNodeExpression) -> Boolean,
+  ): Boolean = functionFacts.isStrict(functionOid) &&
+    functionFacts.isNeverNullForNonNullInput(functionOid) &&
+    arguments.all(recurse)
 
   /**
    * Evaluates a `JSON_OBJECT`/`JSON_ARRAY`/`JSON_OBJECTAGG`/`JSON_ARRAYAGG`/`JSON()`/`JSON_SCALAR`/
@@ -456,8 +415,8 @@ internal class NodeTreeNullabilityAnalyzer(
      * `HAVING`, and `Var`s with `levelsUp` greater than `0` (whose `varno` belongs to an
      * enclosing query's range table).
      *
-     * Outer-join nullability is not considered here; the caller's `isOuterJoinNullable` check in
-     * the [isNonNull] `Var` branch still applies and still wins.
+     * Outer-join nullability is not considered here; the `nullingRelations` check in the
+     * [isNonNull] `Var` branch still applies and still wins.
      *
      * @param nodeTreeText the raw text of the query block to inspect
      * @param isStrict returns `true` when the function or operator OID is strict
