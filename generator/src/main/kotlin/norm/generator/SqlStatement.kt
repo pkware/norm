@@ -8,6 +8,7 @@ import com.squareup.kotlinpoet.MemberName
 import com.squareup.kotlinpoet.ParameterSpec
 import com.squareup.kotlinpoet.TypeName
 import com.squareup.kotlinpoet.TypeVariableName
+import java.sql.PreparedStatement
 import java.sql.ResultSet
 
 /**
@@ -70,31 +71,13 @@ internal class SqlStatement(
     }
 
   /**
-   * Whether a batch variant returning generated values can be safely generated.
+   * SQL text of the batch variant that returns generated values, without a `RETURNING` clause.
    *
-   * JDBC's batch API ([java.sql.PreparedStatement.executeBatch]) does not support SQL `RETURNING`
-   * clauses — batch results are only available via [java.sql.PreparedStatement.getGeneratedKeys].
-   *
-   * Only `true` for CRUD-synthesized `:one` INSERT queries that have both parameters (insertable
-   * columns) and result columns (RETURNING columns). [batchSql] holds the `RETURNING`-free SQL for
-   * this case, and the column names are passed to [java.sql.Connection.prepareStatement] for
-   * [java.sql.PreparedStatement.getGeneratedKeys] retrieval.
+   * JDBC's [PreparedStatement.executeBatch] does not support `RETURNING`, so the variant reads the
+   * columns of [returningColumnNames] through [PreparedStatement.getGeneratedKeys]. `null` when the
+   * statement has no such variant.
    */
-  val canBeBatchedWithReturn: Boolean
-    get() = query.isSynthesizedInsert &&
-      command == Command.ONE &&
-      parameters.isNotEmpty() &&
-      query.columns.isNotEmpty()
-
-  /**
-   * SQL text for the batch variant, without a `RETURNING` clause.
-   *
-   * Only valid when [canBeBatchedWithReturn] is `true`.
-   *
-   * @throws IllegalStateException if [Query.batchSql] is `null`.
-   */
-  val batchSql: String
-    get() = checkNotNull(query.batchSql) { "Expected batchSql to be set on query \"${query.name}\"" }
+  val batchSql: String? get() = query.synthesizedInsert?.batchSql
 
   /**
    * Column names for [java.sql.Connection.prepareStatement]'s second argument.
@@ -174,7 +157,7 @@ internal class SqlStatement(
    * `DEFAULT` the caller may override (see [CrudQuerySynthesizer]).
    *
    * Always trailing: every index before the first one here is a required column, in table order,
-   * followed by these in table order — see [ParsedQuery.overridableDefaultParameterPositions] and
+   * followed by these in table order — see [SynthesizedInsert.overridableDefaultParameterPositions] and
    * [InterfaceBuilder]'s parameter ordering, which both rely on this.
    *
    * Empty for every statement except such an INSERT with at least one such column. This can't be
@@ -188,9 +171,6 @@ internal class SqlStatement(
     sql = query.text
 
     val allParams = query.params.sortedBy { it.number }
-    for (param in allParams) {
-      checkNotNull(param.column) { "Parameter at position ${param.number} in query '${query.name}' has no column" }
-    }
 
     val seen = linkedMapOf<String, Int>()
     val unique = mutableListOf<Parameter>()
@@ -205,17 +185,16 @@ internal class SqlStatement(
         if (name != null) seen[name] = index
         index
       }
-      val column = param.column!!
+      val column = param.column
       bindings.add(ParameterBinding(param.number, parameterIndex, column, typeRepository.resolveMappableType(column)))
     }
     parameters = unique
     parameterBindings = bindings
-    parameterColumns = unique.map { it.column!! }
+    parameterColumns = unique.map { it.column }
     parameterTypes = parameterColumns.map(typeRepository::resolveColumnType)
 
-    optionalParameterIndices = parameters.indices.filter { index ->
-      parameters[index].number in query.overridableDefaultParameterPositions
-    }
+    val overridablePositions = query.synthesizedInsert?.overridableDefaultParameterPositions.orEmpty()
+    optionalParameterIndices = parameters.indices.filter { index -> parameters[index].number in overridablePositions }
   }
 
   /**
@@ -230,7 +209,7 @@ internal class SqlStatement(
   private val deduplicatedParameterNames: List<String> by lazy {
     val nameCount = mutableMapOf<String, Int>()
     parameters.map { parameter ->
-      val baseName = parameter.column!!.name
+      val baseName = parameter.column.name
       val count = nameCount.compute(baseName) { _, v -> (v ?: 0) + 1 }!!
       if (count == 1) baseName else "$baseName$count"
     }
@@ -239,7 +218,7 @@ internal class SqlStatement(
   /**
    * Returns the deduplicated parameter name at the given index in [parameters].
    */
-  fun getParameterName(index: Int): String = deduplicatedParameterNames.getOrElse(index) { "param$index" }
+  fun getParameterName(index: Int): String = deduplicatedParameterNames[index]
 
   private fun computeReturnType(): ReturnType {
     val queryResults = query.columns
@@ -384,7 +363,7 @@ private val INPUT_VALUE_REFERENCE = MemberName(RUNTIME_PACKAGE, "inputValue").re
  *
  * @property jdbcPosition 1-based position of the `?` in the prepared statement.
  * @property parameterIndex Index into [SqlStatement.parameters] (and [SqlStatement.getParameterName]).
- * @property column Column metadata of this occurrence (always non-null; validated in [SqlStatement.init]).
+ * @property column Column metadata of this occurrence.
  * @property mappable Type mapping of [column], used to bind the value at [jdbcPosition].
  */
 internal data class ParameterBinding(

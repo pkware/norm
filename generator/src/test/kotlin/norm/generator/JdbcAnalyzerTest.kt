@@ -117,7 +117,6 @@ class JdbcAnalyzerTest {
 
     val intArray = columnsByName.getValue("int_array_type")
     assertThat(intArray.isArray).isTrue()
-    assertThat(intArray.arrayDims).isEqualTo(1)
     assertThat(intArray.type.name).isEqualTo("int4")
 
     val textArray = columnsByName.getValue("text_array_type")

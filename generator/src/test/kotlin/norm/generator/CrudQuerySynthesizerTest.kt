@@ -51,7 +51,7 @@ class CrudQuerySynthesizerTest {
 
     assertThat(insert.sql).isEqualTo("INSERT INTO product (name, price) VALUES (?, ?) RETURNING id, total")
     assertThat(insert.command).isEqualTo(Command.ONE)
-    assertThat(insert.overridableDefaultParameterPositions).isEmpty()
+    assertThat(insert.synthesizedInsert?.overridableDefaultParameterPositions).isEqualTo(emptySet<Int>())
   }
 
   @Test
@@ -70,11 +70,11 @@ class CrudQuerySynthesizerTest {
     assertThat(insert.sql)
       .isEqualTo("INSERT INTO author (name, bio, created_at) VALUES (?, ?, ?) RETURNING id, created_at")
     assertThat(insert.command).isEqualTo(Command.ONE)
-    assertThat(insert.overridableDefaultParameterPositions).isEqualTo(setOf(3))
+    assertThat(insert.synthesizedInsert?.overridableDefaultParameterPositions).isEqualTo(setOf(3))
   }
 
   @Test
-  fun `batchSql is the pre-RETURNING text for a RETURNING insert, null for every other synthesized query`() {
+  fun `only the insert carries synthesizedInsert, with the pre-RETURNING text as its batchSql`() {
     val table = table(
       "author",
       column("id", "int4", notNull = true, isPrimaryKey = true, isAutoIncrement = true),
@@ -87,18 +87,18 @@ class CrudQuerySynthesizerTest {
     val queries = CrudQuerySynthesizer.synthesize(catalog)
     val byName = queries.associateBy { it.name }
 
-    assertThat(byName.getValue("insertAuthor").batchSql)
+    assertThat(byName.getValue("insertAuthor").synthesizedInsert?.batchSql)
       .isEqualTo("INSERT INTO author (name, bio, created_at) VALUES (?, ?, ?)")
-    assertThat(byName.getValue("findAuthorById").batchSql).isNull()
-    assertThat(byName.getValue("existsAuthorById").batchSql).isNull()
-    assertThat(byName.getValue("deleteAuthorById").batchSql).isNull()
-    assertThat(byName.getValue("findAllAuthor").batchSql).isNull()
-    assertThat(byName.getValue("countAuthor").batchSql).isNull()
-    assertThat(byName.getValue("deleteAllAuthor").batchSql).isNull()
+    assertThat(byName.getValue("findAuthorById").synthesizedInsert).isNull()
+    assertThat(byName.getValue("existsAuthorById").synthesizedInsert).isNull()
+    assertThat(byName.getValue("deleteAuthorById").synthesizedInsert).isNull()
+    assertThat(byName.getValue("findAllAuthor").synthesizedInsert).isNull()
+    assertThat(byName.getValue("countAuthor").synthesizedInsert).isNull()
+    assertThat(byName.getValue("deleteAllAuthor").synthesizedInsert).isNull()
   }
 
   @Test
-  fun `batchSql is null for an exec insert`() {
+  fun `synthesizedInsert has no batchSql for an exec insert`() {
     val table = table(
       "order_item",
       column("order_id", "int4", notNull = true, isPrimaryKey = true),
@@ -109,7 +109,8 @@ class CrudQuerySynthesizerTest {
 
     val insert = CrudQuerySynthesizer.synthesize(catalog).first { it.name == "insertOrderItem" }
 
-    assertThat(insert.batchSql).isNull()
+    assertThat(insert.synthesizedInsert)
+      .isEqualTo(SynthesizedInsert(batchSql = null, overridableDefaultParameterPositions = emptySet()))
   }
 
   @Test
@@ -127,8 +128,9 @@ class CrudQuerySynthesizerTest {
 
     val insert = CrudQuerySynthesizer.synthesize(catalog, quoter).first { it.name == "insertT" }
 
-    assertThat(insert.batchSql).isEqualTo("""INSERT INTO t ("a RETURNING b") VALUES (?)""")
-    assertThat(insert.sql).isEqualTo(insert.batchSql + " RETURNING id")
+    val batchSql = insert.synthesizedInsert?.batchSql
+    assertThat(batchSql).isEqualTo("""INSERT INTO t ("a RETURNING b") VALUES (?)""")
+    assertThat(insert.sql).isEqualTo(batchSql + " RETURNING id")
   }
 
   @Test
@@ -145,7 +147,7 @@ class CrudQuerySynthesizerTest {
 
     assertThat(insert.sql)
       .isEqualTo("INSERT INTO session (token, expires_at) VALUES (?, ?) RETURNING id, expires_at")
-    assertThat(insert.overridableDefaultParameterPositions).isEqualTo(setOf(2))
+    assertThat(insert.synthesizedInsert?.overridableDefaultParameterPositions).isEqualTo(setOf(2))
   }
 
   @Test
@@ -193,7 +195,7 @@ class CrudQuerySynthesizerTest {
     assertThat(insert.sql)
       .isEqualTo("INSERT INTO all_default (created_at, status) VALUES (?, ?) RETURNING id, created_at, status")
     assertThat(insert.command).isEqualTo(Command.ONE)
-    assertThat(insert.overridableDefaultParameterPositions).isEqualTo(setOf(1, 2))
+    assertThat(insert.synthesizedInsert?.overridableDefaultParameterPositions).isEqualTo(setOf(1, 2))
   }
 
   @Test

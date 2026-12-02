@@ -79,7 +79,7 @@ public object CrudQuerySynthesizer {
    * the VALUES clause and included in a RETURNING clause.
    *
    * Columns with a server-side `DEFAULT` are overridable-default columns (see
-   * [ParsedQuery.overridableDefaultParameterPositions]): each becomes its own optional parameter on the
+   * [SynthesizedInsert.overridableDefaultParameterPositions]): each becomes its own optional parameter on the
    * synthesized `insert*` function ([InterfaceBuilder]), placed in the VALUES clause
    * alongside the required columns so JDBC can type it ([JdbcAnalyzer.buildParameters]). They are
    * also kept in RETURNING — unconditionally, whether the caller overrides the column or not — so
@@ -92,7 +92,7 @@ public object CrudQuerySynthesizer {
    * for.
    *
    * Parameter (and VALUES-clause column) order is required columns in table order, followed by
-   * overridable-default columns in table order — see [ParsedQuery.overridableDefaultParameterPositions].
+   * overridable-default columns in table order — see [SynthesizedInsert.overridableDefaultParameterPositions].
    *
    * `null` is returned only when the table has neither an insertable (required) column nor an
    * overridable-default column — i.e., every column is auto-increment and/or generated-always.
@@ -139,9 +139,7 @@ public object CrudQuerySynthesizer {
       command = command,
       sql = sql,
       comments = emptyList(),
-      isSynthesizedInsert = true,
-      overridableDefaultParameterPositions = overridableDefaultPositions,
-      batchSql = batchSql,
+      synthesizedInsert = SynthesizedInsert(batchSql, overridableDefaultPositions),
     )
   }
 

@@ -127,7 +127,6 @@ public data class Identifier(val schema: String = "", val name: String = "")
  * @property type Identifier of the column's data type.
  * @property embedTable Sqlc-specific: table to embed. `null` when not embedding.
  * @property originalName Original column name before any aliasing.
- * @property arrayDims Number of array dimensions. `0` for non-array types.
  * @property isPrimaryKey `true` when this column is part of the primary key.
  * @property isAutoIncrement `true` when JDBC reports `IS_AUTOINCREMENT = "YES"`.
  * @property hasDefault `true` when the column has a server-side `DEFAULT` expression.
@@ -156,7 +155,6 @@ public data class Column(
   val type: Identifier,
   val embedTable: Identifier? = null,
   val originalName: String = "",
-  val arrayDims: Int = 0,
   val isPrimaryKey: Boolean = false,
   val isAutoIncrement: Boolean = false,
   val hasDefault: Boolean = false,
@@ -182,17 +180,10 @@ public data class Column(
  * @property params Positional parameters for this query.
  * @property comments Comments associated with this query.
  * @property filename Source file containing this query.
- * @property isSynthesizedInsert `true` when this query was synthesized by [CrudQuerySynthesizer].
  * @property namedParameters Maps each 1-based JDBC parameter position to the named parameter that
  *   produced it. Empty for queries using positional `?` parameters or synthesized CRUD queries.
- * @property overridableDefaultParameterPositions The 1-based positions (within [params]) that
- *   [CrudQuerySynthesizer.synthesizeInsert] marked as bound to a column with a server-side
- *   `DEFAULT` the caller may override. Copied verbatim from [ParsedQuery.overridableDefaultParameterPositions]
- *   — see its KDoc. Empty for every query except a CRUD-synthesized INSERT with at least one such
- *   column; [JdbcAnalyzer.buildParameters] cannot re-derive this from the analyzed parameters alone,
- *   since it constructs each parameter's [Column] fresh with `hasDefault` left at its `false` default.
- * @property batchSql Copied verbatim from [ParsedQuery.batchSql] — see its KDoc. `null` for every
- *   query except a CRUD-synthesized INSERT with a `RETURNING` clause.
+ * @property synthesizedInsert Facts [CrudQuerySynthesizer] recorded for a synthesized INSERT. `null` for every other
+ *   query.
  */
 public data class Query(
   val text: String = "",
@@ -202,20 +193,27 @@ public data class Query(
   val params: List<Parameter> = emptyList(),
   val comments: List<String> = emptyList(),
   val filename: String = "",
-  val isSynthesizedInsert: Boolean = false,
   val namedParameters: Map<Int, String> = emptyMap(),
-  val overridableDefaultParameterPositions: Set<Int> = emptySet(),
-  val batchSql: String? = null,
+  val synthesizedInsert: SynthesizedInsert? = null,
 )
+
+/**
+ * Facts about a CRUD-synthesized INSERT that [JdbcAnalyzer] cannot recover from the analyzed SQL.
+ *
+ * @property batchSql The insert SQL without its `RETURNING` clause. `null` when the insert has no `RETURNING` clause.
+ * @property overridableDefaultParameterPositions 1-based positions of the `?` placeholders bound to a column with a
+ *   server-side `DEFAULT` that the caller may override. They follow the required columns and are in table order. Empty
+ *   when no column qualifies.
+ */
+public data class SynthesizedInsert(val batchSql: String?, val overridableDefaultParameterPositions: Set<Int>)
 
 /**
  * A positional query parameter.
  *
  * @property number 1-based parameter position.
  * @property column Column metadata describing this parameter's type and nullability.
- *   `null` when the parameter type could not be resolved.
  */
-public data class Parameter(val number: Int = 0, val column: Column? = null)
+public data class Parameter(val number: Int = 0, val column: Column)
 
 /**
  * A file produced by the code generator.
