@@ -450,7 +450,7 @@ internal class TypeRepository(
     if (postgresType in enumsByName) return ENUM_CODEC
     val domain = domainsByName[postgresType]
     if (domain != null) return resolveAdapterWireCodec(domain.baseType)
-    return resolveWireCodec(postgresType)
+    return resolveDomainBaseWireCodec(postgresType)
       ?: error(
         "Postgres type '$postgresType' cannot be used with a custom adapter — " +
           "no JDBC type mapping is available.",
@@ -481,28 +481,12 @@ internal class TypeRepository(
     return AdaptedTypeSqlMappable(adapterType.className, adapterType.adapterPropertyName, notNull, ENUM_CODEC)
   }
 
-  /** Returns the [SqlMappable] for a standard Postgres type, or `null` if not recognized. */
-  private fun tryResolveStandardType(typeName: String, notNull: Boolean, isArray: Boolean): SqlMappable? {
-    if (!isArray) return resolveBaseType(typeName, notNull)
-
-    // oid[] diverges from scalar oid: resolveBaseType maps scalar oid to Blob (pgjdbc's setBlob
-    // creates a large object and stores its oid), but an array of large-object handles has no
-    // coherent JDBC semantics, and real-world oid[] columns hold plain catalog identifiers. oid is
-    // an unsigned 32-bit integer, so Long (not Int) is required to hold values above Int.MAX_VALUE.
-    //
-    // Long is wider than oid's valid range of 0..4294967295, and the driver does not reject values
-    // outside it symmetrically: a negative Long silently wraps to its unsigned 32-bit equivalent on
-    // write (`-1L` is stored and read back as `4294967295`), with no error, while a value above
-    // 4294967295 is rejected by Postgres with "value out of range". Callers must keep bound values
-    // within `0..4294967295` themselves; this mapping does not validate that range.
-    if (typeName == "oid" || typeName == "pg_catalog.oid") {
-      val elementCodec = POSTGRES_BASE_TYPES.getValue("int8").codec
-      return ScalarSqlMappable(ArrayWireCodec(elementCodec, postgresArrayElementTypeName(typeName)), notNull)
-    }
-
-    val elementCodec = POSTGRES_BASE_TYPES[typeName.removePrefix("pg_catalog.")]?.codec ?: return null
-    return ScalarSqlMappable(ArrayWireCodec(elementCodec, postgresArrayElementTypeName(typeName)), notNull)
-  }
+  /**
+   * Returns the [SqlMappable] for a standard Postgres type, or `null` if not recognized.
+   * See [resolveWireCodec] for the mapping, including `oid[]`.
+   */
+  private fun tryResolveStandardType(typeName: String, notNull: Boolean, isArray: Boolean): SqlMappable? =
+    resolveWireCodec(typeName, isArray)?.let { ScalarSqlMappable(it, notNull) }
 
   /**
    * Returns an adapted [SqlMappable] if [typeName] matches a known Postgres domain type, or `null`.
@@ -520,10 +504,9 @@ internal class TypeRepository(
    * - an array column of an array-based domain (`int_set[]`, `isArray == true` here): decoding a
    *   `getArray` of `int[]` values as though each were a scalar element has no defined behavior,
    *   and is rejected before [codec] is even resolved.
-   * - a scalar domain whose array base type [resolveWireCodec] itself cannot resolve: `_oid`
-   *   (excluded explicitly — see [resolveWireCodec]'s KDoc), an array of an enum (`_mood`), or an
-   *   array of a domain (`_email`) — each unsupported for the reason [unsupportedDomainBaseTypeMessage]
-   *   names.
+   * - a scalar domain whose array base type [resolveDomainBaseWireCodec] cannot resolve: an array of
+   *   an enum (`_mood`) or of a domain (`_email`), each unsupported for the reason
+   *   [unsupportedDomainBaseTypeMessage] names.
    */
   private fun tryResolveDomainType(typeName: String, notNull: Boolean, isArray: Boolean): SqlMappable? {
     val domain = domainsByName[typeName] ?: return null
@@ -532,7 +515,7 @@ internal class TypeRepository(
 
     if (isArray) rejectArrayOfArrayBasedDomain(typeName, domain)
 
-    val codec = resolveWireCodec(domain.baseType) ?: error(unsupportedDomainBaseTypeMessage(domain))
+    val codec = resolveDomainBaseWireCodec(domain.baseType) ?: error(unsupportedDomainBaseTypeMessage(domain))
 
     if (isArray) {
       return AdaptedArrayTypeSqlMappable(
@@ -565,9 +548,8 @@ internal class TypeRepository(
   }
 
   /**
-   * Builds the diagnostic message for [tryResolveDomainType] when [resolveWireCodec] cannot
-   * resolve [Domain.baseType], naming the domain, the base type, and the specific reason —
-   * distinguishing `_oid`, an array of an enum, and an array of a domain.
+   * Builds the diagnostic message for [tryResolveDomainType] when [resolveDomainBaseWireCodec]
+   * cannot resolve [Domain.baseType]. The message states why the base type is unsupported.
    */
   private fun unsupportedDomainBaseTypeMessage(domain: Domain): String {
     if (!domain.baseType.startsWith("_")) {
@@ -576,9 +558,6 @@ internal class TypeRepository(
 
     val elementTypeName = domain.baseType.removePrefix("_")
     val reason = when {
-      domain.baseType == "_oid" ->
-        "oid[] is unsupported as a domain base type: scalar oid maps to Blob, which would silently " +
-          "contradict a plain oid[] column's own Long mapping"
       elementTypeName in enumsByName ->
         "its element type ($elementTypeName) is an enum, and Norm does not support a domain over an " +
           "array of an enum"
@@ -590,16 +569,6 @@ internal class TypeRepository(
     }
     return "Domain ${domain.name} is over an array type (${domain.baseType}), which is unsupported: $reason."
   }
-
-  /**
-   * Maps a Postgres type name to its base [SqlMappable], or `null` if not recognized.
-   *
-   * [typeName] may carry a `pg_catalog.` qualification (e.g. `pg_catalog.int4`); it is stripped
-   * once here, so every entry in [POSTGRES_BASE_TYPES] accepts both the qualified and unqualified spelling without
-   * needing its own branch for each.
-   */
-  private fun resolveBaseType(typeName: String, notNull: Boolean): SqlMappable? =
-    POSTGRES_BASE_TYPES[typeName.removePrefix("pg_catalog.")]?.let { ScalarSqlMappable(it.codec, notNull) }
 }
 
 /**

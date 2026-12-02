@@ -78,7 +78,7 @@ class ColumnTypeMappingTest {
 
     @Test
     fun `pg_catalog integer maps to Int`() {
-      // resolveBaseType accepts pg_catalog.bool/varchar/bpchar, so pg_catalog.integer must resolve
+      // resolveWireCodec accepts pg_catalog.bool/varchar/bpchar, so pg_catalog.integer must resolve
       // as the bare "integer" spelling does.
       val statement = createStatement(
         "SELECT val FROM t;",
@@ -1629,18 +1629,18 @@ class ColumnTypeMappingTest {
     }
 
     @Test
-    fun `domain over oid array throws error naming the domain, base type, and reason`() {
+    fun `domain over oid array resolves to value class and Long array read-write expressions`() {
       val idSetDomain = Domain(name = "id_set", baseType = "_oid")
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(idSetDomain))))
       val repository = TypeRepository("test", catalog)
+      val col = column("ids", type = "id_set")
+      val mappable = repository.resolveMappableType(col)
 
-      val exception = assertThrows<IllegalStateException> {
-        repository.resolveMappableType(column("ids", type = "id_set"))
-      }
-      assertThat(exception.message!!).contains("id_set")
-      assertThat(exception.message!!).contains("_oid")
-      assertThat(exception.message!!).contains("Blob")
-      assertThat(exception.message!!).contains("Long")
+      assertThat(repository.resolveColumnType(col)).isEqualTo(ClassName("test", "IdSet"))
+      assertThat(mappable.resultSetAction(1).toString())
+        .isEqualTo("idSetAdapter.decode(getArray(1).norm.mapElements { getLong(2).takeUnless { wasNull() } })")
+      assertThat(mappable.statementAction(index(1), CodeBlock.of("ids")).toString())
+        .isEqualTo("setArray(1, idSetAdapter.encode(ids).norm.toSqlArray(connection, \"oid\"))")
     }
 
     @Test
@@ -2006,10 +2006,10 @@ class ColumnTypeMappingTest {
 
   /**
    * Pins that `CREATE DOMAIN d AS timestamptz` (or `uuid`, `date`, `time`, `timetz`, `bytea`,
-   * `oid`) generates code. [resolveWireCodec] has an entry for each of these types, and
-   * [TypeRepository.resolveBaseType] supports every one of them as a plain column type. Each read
-   * assertion below is verified against pgjdbc 42.7.13's actual `PgResultSet`/`PgPreparedStatement`
-   * source (see [resolveWireCodec]'s KDoc for the specific methods checked), not assumed.
+   * `oid`) generates code. [POSTGRES_BASE_TYPES] has an entry for each of these types, so each is
+   * also supported as a plain column type. Each read assertion below was checked against pgjdbc
+   * 42.7.13's `PgResultSet`/`PgPreparedStatement` source. The row comments in [POSTGRES_BASE_TYPES]
+   * name the methods.
    */
   @Nested
   inner class DomainOverJavaTimeAndOtherNonPrimitiveBaseTypes {
@@ -2323,7 +2323,7 @@ class ColumnTypeMappingTest {
 
     @Test
     fun `text resolves to getString and setString`() {
-      val codec = resolveWireCodec("text")!!
+      val codec = resolveWireCodec("text", false)!!
       assertThat(codec.read(1, false).toString()).isEqualTo("getString(1)")
       assertThat(codec.read(1, true).toString()).isEqualTo("getString(1)")
       assertThat(codec.write(index(1), CodeBlock.of("value")).toString()).isEqualTo("setString(1, value)")
@@ -2333,21 +2333,21 @@ class ColumnTypeMappingTest {
 
     @Test
     fun `varchar resolves same as text`() {
-      val codec = resolveWireCodec("varchar")!!
+      val codec = resolveWireCodec("varchar", false)!!
       assertThat(codec.write(index(1), CodeBlock.of("value")).toString()).isEqualTo("setString(1, value)")
       assertThat(codec.writeNull(index(1)).toString()).isEqualTo("setNull(1, java.sql.Types.VARCHAR)")
     }
 
     @Test
     fun `bpchar resolves same as text`() {
-      val codec = resolveWireCodec("bpchar")!!
+      val codec = resolveWireCodec("bpchar", false)!!
       assertThat(codec.read(1, false).toString()).isEqualTo("getString(1)")
       assertThat(codec.writeNull(index(1)).toString()).isEqualTo("setNull(1, java.sql.Types.VARCHAR)")
     }
 
     @Test
     fun `int2 resolves to getShort and setShort`() {
-      val codec = resolveWireCodec("int2")!!
+      val codec = resolveWireCodec("int2", false)!!
       assertThat(codec.read(1, false).toString()).isEqualTo("getShort(1)")
       assertThat(codec.read(1, true).toString()).isEqualTo("getShort(1).takeUnless { wasNull() }")
       assertThat(codec.write(index(1), CodeBlock.of("value")).toString()).isEqualTo("setShort(1, value)")
@@ -2357,7 +2357,7 @@ class ColumnTypeMappingTest {
 
     @Test
     fun `int4 resolves to getInt and setInt`() {
-      val codec = resolveWireCodec("int4")!!
+      val codec = resolveWireCodec("int4", false)!!
       assertThat(codec.read(1, false).toString()).isEqualTo("getInt(1)")
       assertThat(codec.read(1, true).toString()).isEqualTo("getInt(1).takeUnless { wasNull() }")
       assertThat(codec.write(index(1), CodeBlock.of("value")).toString()).isEqualTo("setInt(1, value)")
@@ -2367,7 +2367,7 @@ class ColumnTypeMappingTest {
 
     @Test
     fun `int8 resolves to getLong and setLong`() {
-      val codec = resolveWireCodec("int8")!!
+      val codec = resolveWireCodec("int8", false)!!
       assertThat(codec.read(1, false).toString()).isEqualTo("getLong(1)")
       assertThat(codec.read(1, true).toString()).isEqualTo("getLong(1).takeUnless { wasNull() }")
       assertThat(codec.write(index(1), CodeBlock.of("value")).toString()).isEqualTo("setLong(1, value)")
@@ -2377,7 +2377,7 @@ class ColumnTypeMappingTest {
 
     @Test
     fun `float4 resolves to getFloat and setFloat`() {
-      val codec = resolveWireCodec("float4")!!
+      val codec = resolveWireCodec("float4", false)!!
       assertThat(codec.read(1, false).toString()).isEqualTo("getFloat(1)")
       assertThat(codec.read(1, true).toString()).isEqualTo("getFloat(1).takeUnless { wasNull() }")
       assertThat(codec.write(index(1), CodeBlock.of("value")).toString()).isEqualTo("setFloat(1, value)")
@@ -2387,7 +2387,7 @@ class ColumnTypeMappingTest {
 
     @Test
     fun `float8 resolves to getDouble and setDouble`() {
-      val codec = resolveWireCodec("float8")!!
+      val codec = resolveWireCodec("float8", false)!!
       assertThat(codec.read(1, false).toString()).isEqualTo("getDouble(1)")
       assertThat(codec.read(1, true).toString()).isEqualTo("getDouble(1).takeUnless { wasNull() }")
       assertThat(codec.write(index(1), CodeBlock.of("value")).toString()).isEqualTo("setDouble(1, value)")
@@ -2397,7 +2397,7 @@ class ColumnTypeMappingTest {
 
     @Test
     fun `bool resolves to getBoolean and setBoolean`() {
-      val codec = resolveWireCodec("bool")!!
+      val codec = resolveWireCodec("bool", false)!!
       assertThat(codec.read(1, false).toString()).isEqualTo("getBoolean(1)")
       assertThat(codec.read(1, true).toString()).isEqualTo("getBoolean(1).takeUnless { wasNull() }")
       assertThat(codec.write(index(1), CodeBlock.of("value")).toString()).isEqualTo("setBoolean(1, value)")
@@ -2407,7 +2407,7 @@ class ColumnTypeMappingTest {
 
     @Test
     fun `numeric resolves to getBigDecimal and setBigDecimal`() {
-      val codec = resolveWireCodec("numeric")!!
+      val codec = resolveWireCodec("numeric", false)!!
       assertThat(codec.read(1, false).toString()).isEqualTo("getBigDecimal(1)")
       assertThat(codec.read(1, true).toString()).isEqualTo("getBigDecimal(1)")
       assertThat(codec.write(index(1), CodeBlock.of("value")).toString()).isEqualTo("setBigDecimal(1, value)")
@@ -2417,7 +2417,7 @@ class ColumnTypeMappingTest {
 
     @Test
     fun `jsonb resolves to getString and setObject with Types OTHER`() {
-      val codec = resolveWireCodec("jsonb")!!
+      val codec = resolveWireCodec("jsonb", false)!!
       assertThat(codec.read(1, false).toString()).isEqualTo("getString(1)")
       // setObject(..., Types.OTHER) is required — Postgres JDBC rejects setString() for jsonb columns
       assertThat(codec.write(index(1), CodeBlock.of("value")).toString())
@@ -2429,7 +2429,7 @@ class ColumnTypeMappingTest {
 
     @Test
     fun `json resolves to getString and setObject with Types OTHER`() {
-      val codec = resolveWireCodec("json")!!
+      val codec = resolveWireCodec("json", false)!!
       assertThat(codec.read(1, false).toString()).isEqualTo("getString(1)")
       assertThat(codec.write(index(1), CodeBlock.of("value")).toString())
         .isEqualTo("setObject(1, value, java.sql.Types.OTHER)")
@@ -2438,7 +2438,7 @@ class ColumnTypeMappingTest {
 
     @Test
     fun `uuid resolves to getObject and setObject with a UUID class hint`() {
-      val codec = resolveWireCodec("uuid")!!
+      val codec = resolveWireCodec("uuid", false)!!
       assertThat(codec.read(1, false).toString()).isEqualTo("getObject(1, java.util.UUID::class.java)")
       assertThat(codec.read(1, true).toString()).isEqualTo("getObject(1, java.util.UUID::class.java)")
       assertThat(codec.write(index(1), CodeBlock.of("value")).toString()).isEqualTo("setObject(1, value)")
@@ -2447,11 +2447,82 @@ class ColumnTypeMappingTest {
     }
 
     @Test
+    fun `pg_catalog qualified scalar resolves to the same codec as the unqualified name`() {
+      val codec = resolveWireCodec("pg_catalog.int4", false)!!
+      assertThat(codec.read(1, false).toString()).isEqualTo("getInt(1)")
+      assertThat(codec.write(index(1), CodeBlock.of("value")).toString()).isEqualTo("setInt(1, value)")
+    }
+
+    @Test
+    fun `array resolves to an array of the element codec`() {
+      val codec = resolveWireCodec("int4", true)!!
+      assertThat(codec.kotlinType.toString()).isEqualTo("kotlin.Array<kotlin.Int?>")
+      assertThat(codec.read(1, true).toString())
+        .isEqualTo("getArray(1)?.norm.mapElements { getInt(2).takeUnless { wasNull() } }")
+      assertThat(codec.write(index(1), CodeBlock.of("value")).toString())
+        .isEqualTo("setArray(1, value.norm.toSqlArray(connection, \"int4\"))")
+    }
+
+    @Test
+    fun `pg_catalog qualified array element is stripped and canonicalized`() {
+      val codec = resolveWireCodec("pg_catalog.int4", true)!!
+      assertThat(codec.kotlinType.toString()).isEqualTo("kotlin.Array<kotlin.Int?>")
+      assertThat(codec.write(index(1), CodeBlock.of("value")).toString())
+        .isEqualTo("setArray(1, value.norm.toSqlArray(connection, \"int4\"))")
+    }
+
+    @Test
+    fun `SQL spelling array element is canonicalized for createArrayOf`() {
+      val codec = resolveWireCodec("integer", true)!!
+      assertThat(codec.write(index(1), CodeBlock.of("value")).toString())
+        .isEqualTo("setArray(1, value.norm.toSqlArray(connection, \"int4\"))")
+    }
+
+    @Test
+    fun `oid scalar resolves to Blob`() {
+      val codec = resolveWireCodec("oid", false)!!
+      assertThat(codec.kotlinType.toString()).isEqualTo("java.sql.Blob")
+      assertThat(codec.read(1, false).toString()).isEqualTo("getBlob(1)")
+    }
+
+    @Test
+    fun `oid array resolves to an array of nullable Long`() {
+      for (typeName in listOf("oid", "pg_catalog.oid")) {
+        val codec = resolveWireCodec(typeName, true)!!
+        assertThat(codec.kotlinType.toString()).isEqualTo("kotlin.Array<kotlin.Long?>")
+        assertThat(codec.read(1, false).toString())
+          .isEqualTo("getArray(1).norm.mapElements { getLong(2).takeUnless { wasNull() } }")
+        assertThat(codec.write(index(1), CodeBlock.of("value")).toString())
+          .isEqualTo("setArray(1, value.norm.toSqlArray(connection, \"oid\"))")
+      }
+    }
+
+    @Test
+    fun `array of a name that is not a base type returns null`() {
+      assertThat(resolveWireCodec("mood", true)).isEqualTo(null)
+    }
+
+    @Test
+    fun `domain base type translates an array name to an array and any other name to a scalar`() {
+      assertThat(resolveDomainBaseWireCodec("_int4")!!.kotlinType.toString()).isEqualTo("kotlin.Array<kotlin.Int?>")
+      assertThat(resolveDomainBaseWireCodec("int4")!!.kotlinType.toString()).isEqualTo("kotlin.Int")
+      assertThat(resolveDomainBaseWireCodec("_mood")).isEqualTo(null)
+    }
+
+    @Test
+    fun `domain base type over oid array resolves to an array of nullable Long`() {
+      val codec = resolveDomainBaseWireCodec("_oid")!!
+      assertThat(codec.kotlinType.toString()).isEqualTo("kotlin.Array<kotlin.Long?>")
+      assertThat(codec.write(index(1), CodeBlock.of("value")).toString())
+        .isEqualTo("setArray(1, value.norm.toSqlArray(connection, \"oid\"))")
+    }
+
+    @Test
     fun `unsupported type returns null`() {
       // xml has no entry anywhere -- Norm does not map it to a Kotlin type, as a plain column
       // type or a domain base. bytea is supported (see POSTGRES_BASE_TYPES), so CREATE DOMAIN d AS
       // bytea does not abort code generation.
-      assertThat(resolveWireCodec("xml")).isEqualTo(null)
+      assertThat(resolveWireCodec("xml", false)).isEqualTo(null)
     }
   }
 
@@ -2471,7 +2542,7 @@ class ColumnTypeMappingTest {
     fun `every resolveWireCodec entry's read avoids a bare getObject`() {
       val bareGetObjectReads = POSTGRES_BASE_TYPES.keys
         .flatMap { key ->
-          val codec = resolveWireCodec(key)!!
+          val codec = resolveWireCodec(key, false)!!
           listOf(codec.read(1, false).toString(), codec.read(1, true).toString())
         }
         .filter { Regex("""\bgetObject\(1\)""").containsMatchIn(it) }
@@ -2491,35 +2562,35 @@ class ColumnTypeMappingTest {
 
     @Test
     fun `PrimitiveCodec nullable write uses the norm set extension`() {
-      val codec = resolveWireCodec("int4")!!
+      val codec = resolveWireCodec("int4", false)!!
       val action = ScalarSqlMappable(codec, notNull = false).statementAction(index(1), CodeBlock.of("value"))
       assertThat(action.toString()).isEqualTo("norm.setInt(1, value)")
     }
 
     @Test
     fun `ObjectGetterCodec nullable write uses the plain setter`() {
-      val codec = resolveWireCodec("text")!!
+      val codec = resolveWireCodec("text", false)!!
       val action = ScalarSqlMappable(codec, notNull = false).statementAction(index(1), CodeBlock.of("value"))
       assertThat(action.toString()).isEqualTo("setString(1, value)")
     }
 
     @Test
     fun `ClassHintedObjectCodec nullable write uses the plain setObject`() {
-      val codec = resolveWireCodec("uuid")!!
+      val codec = resolveWireCodec("uuid", false)!!
       val action = ScalarSqlMappable(codec, notNull = false).statementAction(index(1), CodeBlock.of("value"))
       assertThat(action.toString()).isEqualTo("setObject(1, value)")
     }
 
     @Test
     fun `TypesOtherCodec nullable write uses setObject with Types OTHER`() {
-      val codec = resolveWireCodec("jsonb")!!
+      val codec = resolveWireCodec("jsonb", false)!!
       val action = ScalarSqlMappable(codec, notNull = false).statementAction(index(1), CodeBlock.of("value"))
       assertThat(action.toString()).isEqualTo("setObject(1, value, java.sql.Types.OTHER)")
     }
 
     @Test
     fun `InstantViaOffsetDateTimeCodec nullable write uses the safe-call setNull fallback`() {
-      val codec = resolveWireCodec("timestamptz")!!
+      val codec = resolveWireCodec("timestamptz", false)!!
       val action = ScalarSqlMappable(codec, notNull = false).statementAction(index(1), CodeBlock.of("value"))
       assertThat(action.toString()).isEqualTo(
         "value?.let { setObject(1, java.time.OffsetDateTime.ofInstant(it, java.time.ZoneOffset.UTC)) } " +
