@@ -20,17 +20,8 @@ import norm.generator.libpgquery.isComment
  *   (for example, for synthesized CRUD queries).
  * @property sourceFile Path to the SQL file this query was parsed from. Empty string if unknown (for example,
  *   for synthesized CRUD queries).
- * @property isSynthesizedInsert `true` if this is a CRUD-generated INSERT query (from
- * [CrudQuerySynthesizer.synthesizeInsert]),
- *   `false` for all other queries including hand-written and other synthesized CRUD queries.
- * @property overridableDefaultParameterPositions The 1-based positions (within [sql]'s `?` placeholders)
- *   that [CrudQuerySynthesizer.synthesizeInsert] marked as bound to a column with a server-side
- *   `DEFAULT` the caller may override. Empty for every query except a CRUD-synthesized INSERT that
- *   has at least one such column — in particular, always empty for hand-written queries, since only
- *   [CrudQuerySynthesizer] populates this.
- * @property batchSql [sql] with its `RETURNING` clause removed, for a CRUD-synthesized INSERT that has
- *   one. `null` for every other query, including a synthesized INSERT with no `RETURNING` clause and
- *   every hand-written query — only [CrudQuerySynthesizer.synthesizeInsert] populates this.
+ * @property synthesizedInsert Facts [CrudQuerySynthesizer] recorded for a synthesized INSERT. `null` for every other
+ *   query.
  */
 public data class ParsedQuery(
   val name: String,
@@ -40,9 +31,7 @@ public data class ParsedQuery(
   val namedParameters: Map<Int, String> = emptyMap(),
   val sourceLine: Int = 0,
   val sourceFile: String = "",
-  val isSynthesizedInsert: Boolean = false,
-  val overridableDefaultParameterPositions: Set<Int> = emptySet(),
-  val batchSql: String? = null,
+  val synthesizedInsert: SynthesizedInsert? = null,
 )
 
 /**

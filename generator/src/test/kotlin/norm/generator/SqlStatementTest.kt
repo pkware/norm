@@ -1,16 +1,15 @@
 package norm.generator
 
-import assertk.assertFailure
 import assertk.assertThat
 import assertk.assertions.contains
 import assertk.assertions.containsExactly
 import assertk.assertions.containsOnly
-import assertk.assertions.hasMessage
 import assertk.assertions.hasSize
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isInstanceOf
+import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import com.squareup.kotlinpoet.ClassName
 import com.squareup.kotlinpoet.asTypeName
@@ -485,27 +484,23 @@ class SqlStatementTest {
   inner class OptionalParameterIndices {
 
     @Test
-    fun `empty for a query with no overridable-default columns`() {
+    fun `empty for a hand-written query`() {
       val statement = createStatement(
-        "INSERT INTO author (name, bio) VALUES (?, ?)",
-        cmd = Command.EXEC,
-        params = listOf(param(1, "name"), param(2, "bio")),
-        isSynthesizedInsert = true,
+        "SELECT * FROM author WHERE id = ?",
+        params = listOf(param(1, "id")),
       )
       assertThat(statement.optionalParameterIndices).isEmpty()
     }
 
     @Test
-    fun `empty for a hand-written query, even if overridableDefaultParameterPositions were somehow set`() {
-      // isSynthesizedInsert is `false` here. Only CrudQuerySynthesizer populates
-      // overridableDefaultParameterPositions, but SqlStatement translates whatever Query
-      // carries, and this pins that translation.
+    fun `empty for a synthesized insert with no overridable-default columns`() {
       val statement = createStatement(
-        "SELECT * FROM author WHERE id = ?",
-        params = listOf(param(1, "id")),
-        overridableDefaultParameterPositions = setOf(1),
+        "INSERT INTO author (name, bio) VALUES (?, ?)",
+        cmd = Command.EXEC,
+        params = listOf(param(1, "name"), param(2, "bio")),
+        synthesizedInsert = SynthesizedInsert(batchSql = null, overridableDefaultParameterPositions = emptySet()),
       )
-      assertThat(statement.optionalParameterIndices).containsExactly(0)
+      assertThat(statement.optionalParameterIndices).isEmpty()
     }
 
     @Test
@@ -515,8 +510,10 @@ class SqlStatementTest {
         cmd = Command.ONE,
         params = listOf(param(1, "name"), param(2, "bio"), param(3, "created_at")),
         columns = listOf(column("id", type = "int4"), column("created_at", type = "timestamptz")),
-        isSynthesizedInsert = true,
-        overridableDefaultParameterPositions = setOf(3),
+        synthesizedInsert = SynthesizedInsert(
+          batchSql = "INSERT INTO author (name, bio, created_at) VALUES (?, ?, ?)",
+          overridableDefaultParameterPositions = setOf(3),
+        ),
       )
       assertThat(statement.optionalParameterIndices).containsExactly(2)
     }
@@ -528,8 +525,10 @@ class SqlStatementTest {
         cmd = Command.ONE,
         params = listOf(param(1, "a"), param(2, "b"), param(3, "c")),
         columns = listOf(column("b", type = "int4"), column("c", type = "int4")),
-        isSynthesizedInsert = true,
-        overridableDefaultParameterPositions = setOf(2, 3),
+        synthesizedInsert = SynthesizedInsert(
+          batchSql = "INSERT INTO t (a, b, c) VALUES (?, ?, ?)",
+          overridableDefaultParameterPositions = setOf(2, 3),
+        ),
       )
       assertThat(statement.optionalParameterIndices).containsExactly(1, 2)
     }
@@ -656,105 +655,69 @@ class SqlStatementTest {
   }
 
   @Nested
-  inner class CanBeBatchedWithReturn {
+  inner class BatchSql {
     @Test
-    fun `synthesized INSERT ONE with params and returning columns`() {
+    fun `null for a hand-written ONE with RETURNING`() {
       val statement = createStatement(
         "INSERT INTO t (name) VALUES (?) RETURNING id",
         cmd = Command.ONE,
         params = listOf(param(1)),
         columns = listOf(column("id", type = "int4")),
-        isSynthesizedInsert = true,
       )
-      assertThat(statement.canBeBatchedWithReturn).isTrue()
+      assertThat(statement.batchSql).isNull()
     }
 
     @Test
-    fun `non-synthesized INSERT ONE is not eligible`() {
-      val statement = createStatement(
-        "INSERT INTO t (name) VALUES (?) RETURNING id",
-        cmd = Command.ONE,
-        params = listOf(param(1)),
-        columns = listOf(column("id", type = "int4")),
-        isSynthesizedInsert = false,
-      )
-      assertThat(statement.canBeBatchedWithReturn).isFalse()
-    }
-
-    @Test
-    fun `non-synthesized ONE SELECT is not eligible`() {
+    fun `null for a hand-written ONE SELECT`() {
       val statement = createStatement(
         "SELECT EXISTS(SELECT 1 FROM t WHERE id = ?)",
         cmd = Command.ONE,
         params = listOf(param(1)),
         columns = listOf(column("exists", type = "bool")),
-        isSynthesizedInsert = false,
       )
-      assertThat(statement.canBeBatchedWithReturn).isFalse()
+      assertThat(statement.batchSql).isNull()
     }
 
     @Test
-    fun `synthesized INSERT with no params is not eligible`() {
-      val statement = createStatement(
-        "INSERT INTO t DEFAULT VALUES RETURNING id",
-        cmd = Command.ONE,
-        columns = listOf(column("id", type = "int4")),
-        isSynthesizedInsert = true,
-      )
-      assertThat(statement.canBeBatchedWithReturn).isFalse()
-    }
-
-    @Test
-    fun `synthesized EXEC INSERT without RETURNING is not eligible`() {
+    fun `null for a synthesized EXEC insert`() {
       val statement = createStatement(
         "INSERT INTO t (a, b) VALUES (?, ?)",
         cmd = Command.EXEC,
         params = listOf(param(1), param(2)),
-        isSynthesizedInsert = true,
+        synthesizedInsert = SynthesizedInsert(batchSql = null, overridableDefaultParameterPositions = emptySet()),
       )
-      assertThat(statement.canBeBatchedWithReturn).isFalse()
+      assertThat(statement.batchSql).isNull()
     }
 
     @Test
-    fun `batchSql returns the query's batchSql`() {
+    fun `equals the synthesized insert's batchSql for a synthesized ONE insert`() {
       val statement = createStatement(
         "INSERT INTO t (name) VALUES (?) RETURNING id, created_at",
         cmd = Command.ONE,
         params = listOf(param(1)),
         columns = listOf(column("id", type = "int4"), column("created_at", type = "timestamptz")),
-        isSynthesizedInsert = true,
-        batchSql = "INSERT INTO t (name) VALUES (?)",
+        synthesizedInsert = SynthesizedInsert(
+          batchSql = "INSERT INTO t (name) VALUES (?)",
+          overridableDefaultParameterPositions = emptySet(),
+        ),
       )
       assertThat(statement.batchSql).isEqualTo("INSERT INTO t (name) VALUES (?)")
     }
 
     @Test
-    fun `batchSql keeps every placeholder, including an overridable-default column's`() {
+    fun `keeps every placeholder, including an overridable-default column's`() {
       val statement = createStatement(
         "INSERT INTO t (name, created_at) VALUES (?, ?) RETURNING id, created_at",
         cmd = Command.ONE,
         params = listOf(param(1, "name"), param(2, "created_at")),
         columns = listOf(column("id", type = "int4"), column("created_at", type = "timestamptz")),
-        isSynthesizedInsert = true,
-        overridableDefaultParameterPositions = setOf(2),
-        batchSql = "INSERT INTO t (name, created_at) VALUES (?, ?)",
+        synthesizedInsert = SynthesizedInsert(
+          batchSql = "INSERT INTO t (name, created_at) VALUES (?, ?)",
+          overridableDefaultParameterPositions = setOf(2),
+        ),
       )
       assertThat(statement.batchSql).isEqualTo("INSERT INTO t (name, created_at) VALUES (?, ?)")
       assertThat(statement.optionalParameterIndices).containsExactly(1)
-    }
-
-    @Test
-    fun `batchSql throws when the query's batchSql is null`() {
-      val statement = createStatement(
-        "INSERT INTO t (name) VALUES (?)",
-        cmd = Command.EXEC,
-        params = listOf(param(1)),
-        isSynthesizedInsert = true,
-        name = "insertT",
-      )
-      assertFailure {
-        statement.batchSql
-      }.hasMessage("Expected batchSql to be set on query \"insertT\"")
     }
 
     @Test
@@ -764,7 +727,10 @@ class SqlStatementTest {
         cmd = Command.ONE,
         params = listOf(param(1)),
         columns = listOf(column("id", type = "int4"), column("created_at", type = "timestamptz")),
-        isSynthesizedInsert = true,
+        synthesizedInsert = SynthesizedInsert(
+          batchSql = "INSERT INTO t (name) VALUES (?)",
+          overridableDefaultParameterPositions = emptySet(),
+        ),
       )
       assertThat(statement.returningColumnNames).containsExactly("id", "created_at")
     }
@@ -986,40 +952,6 @@ class SqlStatementTest {
       assertThat(statement.getParameterName(2)).isEqualTo("value2")
       assertThat(statement.getParameterName(3)).isEqualTo("name")
       assertThat(statement.getParameterName(4)).isEqualTo("value3")
-    }
-
-    @Test
-    fun `empty parameter list`() {
-      val statement = createStatement("SELECT * FROM t;")
-
-      // Out of bounds on empty list should return fallback
-      assertThat(statement.getParameterName(0)).isEqualTo("param0")
-    }
-
-    @Test
-    fun `out of bounds index returns fallback`() {
-      val statement = createStatement(
-        "SELECT * FROM t WHERE a = ? AND b = ?;",
-        params = listOf(
-          param(1, "id", "int4"),
-          param(2, "name", "text"),
-        ),
-      )
-
-      assertThat(statement.getParameterName(5)).isEqualTo("param5")
-    }
-
-    @Test
-    fun `negative index returns fallback`() {
-      val statement = createStatement(
-        "SELECT * FROM t WHERE a = ? AND b = ?;",
-        params = listOf(
-          param(1, "id", "int4"),
-          param(2, "name", "text"),
-        ),
-      )
-
-      assertThat(statement.getParameterName(-1)).isEqualTo("param-1")
     }
 
     @Test

@@ -64,8 +64,7 @@ public class JdbcAnalyzer(private val connection: Connection) {
    * @return A [Query] with full type information.
    */
   public fun analyzeQuery(parsedQuery: ParsedQuery, catalog: Catalog): Query {
-    val jdbcSql = parsedQuery.sql
-    val parsedSql = ParsedSql(jdbcSql)
+    val parsedSql = ParsedSql(parsedQuery.sql)
     val isCall = parsedSql.tree?.statements?.firstOrNull()?.call != null
 
     val resultColumns: List<Column>
@@ -76,7 +75,7 @@ public class JdbcAnalyzer(private val connection: Connection) {
       resultColumns = emptyList()
       parameters = analyzeCallParameters(parsedSql, parsedQuery.name, catalog)
     } else {
-      connection.prepareStatement(jdbcSql).use { ps ->
+      connection.prepareStatement(parsedQuery.sql).use { ps ->
         // Describing the statement makes PostgreSQL parse it, so one it rejects fails here before the probe runs.
         val resultMetaData = ps.metaData
         val parameterMetaData = ps.parameterMetaData
@@ -93,10 +92,8 @@ public class JdbcAnalyzer(private val connection: Connection) {
       columns = resultColumns,
       params = parameters,
       comments = parsedQuery.comments,
-      isSynthesizedInsert = parsedQuery.isSynthesizedInsert,
       namedParameters = parsedQuery.namedParameters,
-      overridableDefaultParameterPositions = parsedQuery.overridableDefaultParameterPositions,
-      batchSql = parsedQuery.batchSql,
+      synthesizedInsert = parsedQuery.synthesizedInsert,
     )
   }
 
@@ -193,7 +190,6 @@ public class JdbcAnalyzer(private val connection: Connection) {
             name = columnName,
             notNull = notNull,
             isArray = isArray,
-            arrayDims = if (isArray) 1 else 0,
             comment = comment.orEmpty(),
             type = Identifier(name = baseName),
             table = Identifier(name = tableName, schema = schemaName),
@@ -244,7 +240,6 @@ public class JdbcAnalyzer(private val connection: Connection) {
           name = columnLabel,
           notNull = !analysis.nullable,
           isArray = isArray,
-          arrayDims = if (isArray) 1 else 0,
           comment = comment,
           type = Identifier(name = baseName),
           table = tableName?.let { resolveTableIdentifier(it, catalog) },
@@ -306,7 +301,6 @@ public class JdbcAnalyzer(private val connection: Connection) {
             name = namedParameters[i] ?: inferred?.name ?: "p$i",
             notNull = notNull,
             isArray = isArray,
-            arrayDims = if (isArray) 1 else 0,
             comment = catalogColumn?.comment.orEmpty(),
             type = Identifier(name = typeName),
             table = catalogColumn?.table,
@@ -372,12 +366,12 @@ public class JdbcAnalyzer(private val connection: Connection) {
   }
 
   private fun applyDeclaration(parameter: Parameter, declaration: CallArgumentDeclaration): Parameter {
-    val column = checkNotNull(parameter.column)
+    val column = parameter.column
     val named = column.copy(name = declaration.argument.name ?: column.name)
     if (!declaration.isWholeArgument) return parameter.copy(column = named)
     val (typeName, isArray) = resolveTypeName(declaration.argument.typeName)
     return parameter.copy(
-      column = named.copy(type = Identifier(name = typeName), isArray = isArray, arrayDims = if (isArray) 1 else 0),
+      column = named.copy(type = Identifier(name = typeName), isArray = isArray),
     )
   }
 

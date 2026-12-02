@@ -20,8 +20,9 @@ internal fun TypeSpec.Builder.addSqlStatementImplementationMethod(statement: Sql
   when (statement.command) {
     Command.ONE -> {
       addOneImplementation(statement)
-      if (statement.canBeBatchedWithReturn) {
-        addFunction(buildBatchWithReturn(statement))
+      val batchSql = statement.batchSql
+      if (batchSql != null) {
+        addFunction(buildBatchWithReturn(statement, batchSql))
       }
     }
     Command.MANY -> addManyImplementation(statement)
@@ -257,67 +258,68 @@ private fun buildBatch(statement: SqlStatement): FunSpec = batchFunction(stateme
  * flush (when `batchCount == batchSize`) and after the final partial batch, drains generated keys via
  * [readGeneratedKeys] into an accumulating `List<T>`.
  */
-private fun buildBatchWithReturn(statement: SqlStatement): FunSpec = batchWithReturnFunction(statement).apply {
-  addModifiers(KModifier.OVERRIDE)
+private fun buildBatchWithReturn(statement: SqlStatement, batchSql: String): FunSpec =
+  batchWithReturnFunction(statement).apply {
+    addModifiers(KModifier.OVERRIDE)
 
-  if (statement.optionalParameterIndices.isEmpty()) {
-    addStatement("val sql = %S", statement.batchSql)
-  } else {
-    addDynamicInsertSqlDeclaration(statement, statement.batchSql) { parameterIndex ->
-      CodeBlock.of("%N != null", statement.getParameterName(parameterIndex))
+    if (statement.optionalParameterIndices.isEmpty()) {
+      addStatement("val sql = %S", batchSql)
+    } else {
+      addDynamicInsertSqlDeclaration(statement, batchSql) { parameterIndex ->
+        CodeBlock.of("%N != null", statement.getParameterName(parameterIndex))
+      }
     }
-  }
-  addStatement(
-    "val columnNames = arrayOf(%L)",
-    statement.returningColumnNames.joinToString(", ") { "\"$it\"" },
-  )
+    addStatement(
+      "val columnNames = arrayOf(%L)",
+      statement.returningColumnNames.joinToString(", ") { "\"$it\"" },
+    )
 
-  // Which optional columns are present, and their bind positions, are decided once per batch call
-  // (per extractor argument), not per row -- unlike the single-row path, which re-checks per call.
-  val optionalIndexNames = mutableMapOf<Int, String>()
-  if (statement.optionalParameterIndices.isNotEmpty()) {
-    addStatement("var nextParameterIndex = %L", statement.parameters.size - statement.optionalParameterIndices.size)
-    for (parameterIndex in statement.optionalParameterIndices) {
-      val parameterName = statement.getParameterName(parameterIndex)
-      val indexName = "${parameterName}Index"
-      optionalIndexNames[parameterIndex] = indexName
-      addStatement(
-        "val %N: %T = if (%N != null) { nextParameterIndex += 1; nextParameterIndex } else null",
-        indexName,
-        INT.copy(nullable = true),
-        parameterName,
-      )
+    // Which optional columns are present, and their bind positions, are decided once per batch call
+    // (per extractor argument), not per row -- unlike the single-row path, which re-checks per call.
+    val optionalIndexNames = mutableMapOf<Int, String>()
+    if (statement.optionalParameterIndices.isNotEmpty()) {
+      addStatement("var nextParameterIndex = %L", statement.parameters.size - statement.optionalParameterIndices.size)
+      for (parameterIndex in statement.optionalParameterIndices) {
+        val parameterName = statement.getParameterName(parameterIndex)
+        val indexName = "${parameterName}Index"
+        optionalIndexNames[parameterIndex] = indexName
+        addStatement(
+          "val %N: %T = if (%N != null) { nextParameterIndex += 1; nextParameterIndex } else null",
+          indexName,
+          INT.copy(nullable = true),
+          parameterName,
+        )
+      }
     }
-  }
 
-  beginControlFlow("return driver.executeBatchWithGeneratedKeys(sql, columnNames) {")
+    beginControlFlow("return driver.executeBatchWithGeneratedKeys(sql, columnNames) {")
 
-  val resultRow = statement.resultRowShape.requireMapped(statement.command)
-  addRowReader(resultRow)
+    val resultRow = statement.resultRowShape.requireMapped(statement.command)
+    addRowReader(resultRow)
 
-  addCode(
-    """
+    addCode(
+      """
       |val results = mutableListOf<%T>()
       |var batchCount = 0
       |
-    """.trimMargin(),
-    resultRow.mapperReturnType,
-  )
-
-  beginControlFlow("for (entry in stream) {")
-  for (block in requiredBindStatements(statement) { CodeBlock.of("%L(entry)", it) }) addStatement("%L", block)
-  val optionalBindings = optionalBindings(statement)
-  for (parameterIndex in statement.optionalParameterIndices) {
-    val indexName = optionalIndexNames.getValue(parameterIndex)
-    bindOptional(
-      condition = CodeBlock.of("%N != null", indexName),
-      mappable = optionalBindings.getValue(parameterIndex).mappable,
-      indexReference = indexName,
-      value = CodeBlock.of("%N!!(entry)", statement.getParameterName(parameterIndex)),
+      """.trimMargin(),
+      resultRow.mapperReturnType,
     )
-  }
-  addCode(
-    """
+
+    beginControlFlow("for (entry in stream) {")
+    for (block in requiredBindStatements(statement) { CodeBlock.of("%L(entry)", it) }) addStatement("%L", block)
+    val optionalBindings = optionalBindings(statement)
+    for (parameterIndex in statement.optionalParameterIndices) {
+      val indexName = optionalIndexNames.getValue(parameterIndex)
+      bindOptional(
+        condition = CodeBlock.of("%N != null", indexName),
+        mappable = optionalBindings.getValue(parameterIndex).mappable,
+        indexReference = indexName,
+        value = CodeBlock.of("%N!!(entry)", statement.getParameterName(parameterIndex)),
+      )
+    }
+    addCode(
+      """
       |addBatch()
       |batchCount++
       |if (batchCount == batchSize) {
@@ -326,25 +328,25 @@ private fun buildBatchWithReturn(statement: SqlStatement): FunSpec = batchWithRe
       |  batchCount = 0
       |}
       |
-    """.trimMargin(),
-    READ_GENERATED_KEYS,
-  )
-  endControlFlow()
+      """.trimMargin(),
+      READ_GENERATED_KEYS,
+    )
+    endControlFlow()
 
-  addCode(
-    """
+    addCode(
+      """
       |if (batchCount > 0) {
       |  executeBatch()
       |  generatedKeys.use { %M(it, rowReader, results) }
       |}
       |results
       |
-    """.trimMargin(),
-    READ_GENERATED_KEYS,
-  )
+      """.trimMargin(),
+      READ_GENERATED_KEYS,
+    )
 
-  endControlFlow()
-}.build()
+    endControlFlow()
+  }.build()
 
 private val MANY_PROCESSOR = ClassName(RUNTIME_PACKAGE, "ManyProcessor")
 

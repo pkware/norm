@@ -27,9 +27,10 @@ class ImplementationBuilderOptionalColumnTest {
         Parameter(2, column("tags", type = "text", isArray = true, notNull = false)),
       ),
       columns = listOf(column("id", type = "int4")),
-      isSynthesizedInsert = true,
-      overridableDefaultParameterPositions = setOf(2),
-      batchSql = "INSERT INTO t (name, tags) VALUES (?, ?)",
+      synthesizedInsert = SynthesizedInsert(
+        batchSql = "INSERT INTO t (name, tags) VALUES (?, ?)",
+        overridableDefaultParameterPositions = setOf(2),
+      ),
     )
 
     val builder = TypeSpec.classBuilder("Test")
@@ -57,9 +58,10 @@ class ImplementationBuilderOptionalColumnTest {
         Parameter(2, column("tags", type = "text", isArray = true, notNull = false)),
       ),
       columns = listOf(column("id", type = "int4")),
-      isSynthesizedInsert = true,
-      overridableDefaultParameterPositions = setOf(2),
-      batchSql = "INSERT INTO t (name, tags) VALUES (?, ?)",
+      synthesizedInsert = SynthesizedInsert(
+        batchSql = "INSERT INTO t (name, tags) VALUES (?, ?)",
+        overridableDefaultParameterPositions = setOf(2),
+      ),
     )
 
     val builder = TypeSpec.classBuilder("Test")

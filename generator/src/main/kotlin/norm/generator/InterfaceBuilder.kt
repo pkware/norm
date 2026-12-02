@@ -38,7 +38,7 @@ internal fun TypeSpec.Builder.addSqlStatementInterfaceMethod(query: SqlStatement
       // The simple function delegates to the mapper function with a constructor reference.
       simpleFunction.addCode(buildMapperDelegationBody(query))
 
-      if (query.canBeBatchedWithReturn) {
+      if (query.batchSql != null) {
         addBatchWithReturnOverloads(query)
       }
     }

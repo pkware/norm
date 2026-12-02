@@ -9,10 +9,8 @@ internal fun createStatement(
   params: List<Parameter> = emptyList(),
   catalog: Catalog = Catalog(),
   comments: List<String> = emptyList(),
-  isSynthesizedInsert: Boolean = false,
   namedParameters: Map<Int, String> = emptyMap(),
-  overridableDefaultParameterPositions: Set<Int> = emptySet(),
-  batchSql: String? = null,
+  synthesizedInsert: SynthesizedInsert? = null,
   typeRepository: TypeRepository = TypeRepository("test", catalog),
 ): SqlStatement = SqlStatement(
   catalog,
@@ -23,10 +21,8 @@ internal fun createStatement(
     columns = columns,
     params = params,
     comments = comments,
-    isSynthesizedInsert = isSynthesizedInsert,
     namedParameters = namedParameters,
-    overridableDefaultParameterPositions = overridableDefaultParameterPositions,
-    batchSql = batchSql,
+    synthesizedInsert = synthesizedInsert,
   ),
   typeRepository,
 )
