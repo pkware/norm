@@ -35,6 +35,7 @@ import norm.toSqlArray
 public class PostgresQueries(
   connectionProvider: ConnectionProvider,
   private val intSetAdapter: ColumnAdapter<IntSet, Array<Int?>> = IntSetAdapter(),
+  private val oidSetAdapter: ColumnAdapter<OidSet, Array<Long?>> = OidSetAdapter(),
 ) : RealTransactable(connectionProvider),
     Queries {
   private val driver: NormDriver = NormDriver(connectionProvider)
@@ -573,6 +574,186 @@ public class PostgresQueries(
   @Throws(SQLException::class)
   override fun deleteAllDocument(): Int {
     val sql = "DELETE FROM document"
+    return driver.executeRows(sql)
+  }
+
+  @Throws(SQLException::class)
+  override fun <T : Any> insertOidGroup(
+    required_oids: OidSet,
+    optional_oids: OidSet?,
+    mapper: (id: Int) -> T,
+  ): T {
+    val sql = "INSERT INTO oid_group (required_oids, optional_oids) VALUES (?, ?) RETURNING id"
+    val rowReader: ResultSet.() -> T = {
+      mapper(
+        getInt(1),
+      )
+    }
+    return driver.queryOne(sql, rowReader) {
+      setArray(1, oidSetAdapter.encode(required_oids).toSqlArray(connection, "oid"))
+      optional_oids?.let { setArray(2, oidSetAdapter.encode(it).toSqlArray(connection, "oid")) } ?: setNull(2, Types.ARRAY)
+    }
+  }
+
+  @Throws(SQLException::class)
+  override fun <Input : Any, T : Any> insertOidGroup(
+    stream: Iterable<Input>,
+    required_oids: (Input) -> OidSet,
+    optional_oids: (Input) -> OidSet?,
+    mapper: (id: Int) -> T,
+    batchSize: Int,
+  ): List<T> {
+    val sql = "INSERT INTO oid_group (required_oids, optional_oids) VALUES (?, ?)"
+    val columnNames = arrayOf("id")
+    return driver.executeBatchWithGeneratedKeys(sql, columnNames) {
+      val rowReader: ResultSet.() -> T = {
+        mapper(
+          getInt(1),
+        )
+      }
+      val results = mutableListOf<T>()
+      var batchCount = 0
+      for (entry in stream) {
+        setArray(1, oidSetAdapter.encode(required_oids(entry)).toSqlArray(connection, "oid"))
+        optional_oids(entry)?.let { setArray(2, oidSetAdapter.encode(it).toSqlArray(connection, "oid")) } ?: setNull(2, Types.ARRAY)
+        addBatch()
+        batchCount++
+        if (batchCount == batchSize) {
+          executeBatch()
+          generatedKeys.use { readGeneratedKeys(it, rowReader, results) }
+          batchCount = 0
+        }
+      }
+      if (batchCount > 0) {
+        executeBatch()
+        generatedKeys.use { readGeneratedKeys(it, rowReader, results) }
+      }
+      results
+    }
+  }
+
+  private fun <T : Any, Return> findOidGroupById(
+    id: Int,
+    mapper: (
+      id: Int,
+      required_oids: OidSet,
+      optional_oids: OidSet?,
+    ) -> T,
+    processor: ManyProcessor<T, Return>,
+  ): Return {
+    val sql = "SELECT * FROM oid_group WHERE id = ?"
+    val rowReader: ResultSet.() -> T = {
+      mapper(
+        getInt(1),
+        oidSetAdapter.decode(getArray(2).mapElements { getLong(2).takeUnless { wasNull() } }),
+        getArray(3)?.mapElements { getLong(2).takeUnless { wasNull() } }?.let { oidSetAdapter.decode(it) },
+      )
+    }
+    val queryBinder: (PreparedStatement.() -> Unit)? = {
+      setInt(1, id)
+    }
+    return processor.invoke(sql, rowReader, queryBinder)
+  }
+
+  override fun <T : Any> findOidGroupById(id: Int, mapper: (
+    id: Int,
+    required_oids: OidSet,
+    optional_oids: OidSet?,
+  ) -> T): Many<T> = findOidGroupById(id, mapper, driver::queryMany)
+
+  @Throws(SQLException::class)
+  override fun <T : Any> existsOidGroupById(id: Int, mapper: (exists: Boolean) -> T): T {
+    val sql = "SELECT EXISTS(SELECT 1 FROM oid_group WHERE id = ?)"
+    val rowReader: ResultSet.() -> T = {
+      mapper(
+        getBoolean(1),
+      )
+    }
+    return driver.queryOne(sql, rowReader) {
+      setInt(1, id)
+    }
+  }
+
+  @Throws(SQLException::class)
+  override fun deleteOidGroupById(id: Int): Int {
+    val sql = "DELETE FROM oid_group WHERE id = ?"
+    return driver.executeRows(sql) {
+      setInt(1, id)
+    }
+  }
+
+  @Throws(SQLException::class)
+  override fun <Input : Any> deleteOidGroupById(
+    stream: Iterable<Input>,
+    id: (Input) -> Int,
+    batchSize: Int,
+  ): IntArray {
+    val sql = "DELETE FROM oid_group WHERE id = ?"
+    return driver.execute(sql) {
+      var totalCount = 0
+      var batchCount = 0
+      val results = mutableListOf<IntArray>()
+      for (entry in stream) {
+        setInt(1, id(entry))
+        addBatch()
+        batchCount++
+        if (batchCount == batchSize) {
+          results.add(executeBatch())
+          batchCount = 0
+          // Performance optimization to reduce register updates per loop iteration
+          totalCount += batchSize
+        }
+      }
+      if (batchCount > 0) {
+        results.add(executeBatch())
+        totalCount += batchCount
+      }
+      combineExecBatchResults(results, totalCount, batchSize)
+    }
+  }
+
+  private fun <T : Any, Return> findAllOidGroup(mapper: (
+    id: Int,
+    required_oids: OidSet,
+    optional_oids: OidSet?,
+  ) -> T, processor: ManyProcessor<T, Return>): Return {
+    val sql = "SELECT * FROM oid_group"
+    val rowReader: ResultSet.() -> T = {
+      mapper(
+        getInt(1),
+        oidSetAdapter.decode(getArray(2).mapElements { getLong(2).takeUnless { wasNull() } }),
+        getArray(3)?.mapElements { getLong(2).takeUnless { wasNull() } }?.let { oidSetAdapter.decode(it) },
+      )
+    }
+    return processor.invoke(sql, rowReader, null)
+  }
+
+  override fun <T : Any> findAllOidGroup(mapper: (
+    id: Int,
+    required_oids: OidSet,
+    optional_oids: OidSet?,
+  ) -> T): Many<T> = findAllOidGroup(mapper, driver::queryMany)
+
+  override fun <T : Any> findAllOidGroupDynamically(mapper: (
+    id: Int,
+    required_oids: OidSet,
+    optional_oids: OidSet?,
+  ) -> T): Query<T> = findAllOidGroup(mapper) { sql, rowReader, _ -> driver.dynamic(sql, rowReader) }
+
+  @Throws(SQLException::class)
+  override fun <T : Any> countOidGroup(mapper: (count: Long) -> T): T {
+    val sql = "SELECT COUNT(*) FROM oid_group"
+    val rowReader: ResultSet.() -> T = {
+      mapper(
+        getLong(1),
+      )
+    }
+    return driver.queryOne(sql, rowReader)
+  }
+
+  @Throws(SQLException::class)
+  override fun deleteAllOidGroup(): Int {
+    val sql = "DELETE FROM oid_group"
     return driver.executeRows(sql)
   }
 

@@ -77,9 +77,9 @@ public data class Schema(
  * @property name Unqualified domain name as it appears in `pg_type.typname` (e.g. `"email"`).
  * @property baseType Terminal Postgres base type name (e.g. `"text"`, `"int4"`), resolved through
  *   any intermediate domains. May be an array type name (e.g. `"_int4"` for a domain over `int[]`);
- *   Norm supports that for a base element type ([POSTGRES_BASE_TYPES], excluding
- *   `oid`) and fails fast, naming the reason, for an array of `oid`, of an enum, or of another
- *   domain — see [TypeRepository.tryResolveDomainType]'s KDoc.
+ *   Norm supports that for an element type [resolveWireCodec] maps and fails fast, naming the
+ *   reason, for an array of an enum or of another domain — see [TypeRepository.tryResolveDomainType]'s
+ *   KDoc.
  * @property comment Comment set via `COMMENT ON DOMAIN`. Empty when absent.
  */
 public data class Domain(val name: String = "", val baseType: String = "", val comment: String = "")

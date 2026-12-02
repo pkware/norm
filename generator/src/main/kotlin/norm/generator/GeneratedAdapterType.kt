@@ -15,7 +15,7 @@ import norm.generator.Enum as EnumDefinition
  * the same codec instance the `json`/`jsonb` rows of [POSTGRES_BASE_TYPES] use, so the binding for
  * a plain `json`/`jsonb` column and an enum column can never drift apart.
  */
-internal val ENUM_CODEC: WireCodec = POSTGRES_BASE_TYPES.getValue("json").codec
+internal val ENUM_CODEC: WireCodec = POSTGRES_BASE_TYPES.getValue("json")
 
 /**
  * A Postgres enum or domain that Norm generates a Kotlin type and `ColumnAdapter` for.

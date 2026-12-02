@@ -190,6 +190,15 @@ class DomainBuilderTest {
     }
 
     @Test
+    fun `domain over oid array value class wraps List of nullable Long`() {
+      val domain = Domain(name = "id_set", baseType = "_oid", comment = "")
+      val output = generateValueClassCode(domain, "example")
+      assertThat(output).contains("public value class IdSet")
+      assertThat(output).contains("public val `value`: List<Long?>")
+      assertThat(output).doesNotContain("Array")
+    }
+
+    @Test
     fun `domain with single-line comment generates KDoc`() {
       val domain = Domain(
         name = "email",

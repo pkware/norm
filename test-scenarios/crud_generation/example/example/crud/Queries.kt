@@ -572,6 +572,198 @@ public interface Queries : Transactable {
 
   /**
    * ```sql
+   * INSERT INTO oid_group (required_oids, optional_oids) VALUES (?, ?) RETURNING id
+   * ```
+   */
+  @Throws(SQLException::class)
+  public fun <T : Any> insertOidGroup(
+    required_oids: OidSet,
+    optional_oids: OidSet?,
+    mapper: (id: Int) -> T,
+  ): T
+
+  /**
+   * ```sql
+   * INSERT INTO oid_group (required_oids, optional_oids) VALUES (?, ?) RETURNING id
+   * ```
+   *
+   * @return A list containing the generated values for each inserted row, in insertion order.
+   */
+  @Throws(SQLException::class)
+  public fun <Input : Any, T : Any> insertOidGroup(
+    stream: Iterable<Input>,
+    required_oids: (Input) -> OidSet,
+    optional_oids: (Input) -> OidSet?,
+    mapper: (id: Int) -> T,
+    batchSize: Int,
+  ): List<T>
+
+  /**
+   * ```sql
+   * INSERT INTO oid_group (required_oids, optional_oids) VALUES (?, ?) RETURNING id
+   * ```
+   *
+   * Uses a batch size of 100.
+   *
+   * @return A list containing the generated values for each inserted row, in insertion order.
+   */
+  @Throws(SQLException::class)
+  public fun <Input : Any> insertOidGroup(
+    stream: Iterable<Input>,
+    required_oids: (Input) -> OidSet,
+    optional_oids: (Input) -> OidSet?,
+  ): List<Int> = insertOidGroup(stream, required_oids, optional_oids, ::inputValue, 100)
+
+  /**
+   * ```sql
+   * INSERT INTO oid_group (required_oids, optional_oids) VALUES (?, ?) RETURNING id
+   * ```
+   */
+  @Throws(SQLException::class)
+  public fun insertOidGroup(required_oids: OidSet, optional_oids: OidSet?): Int = insertOidGroup(required_oids, optional_oids, ::inputValue)
+
+  /**
+   * ```sql
+   * SELECT * FROM oid_group WHERE id = ?
+   * ```
+   */
+  public fun <T : Any> findOidGroupById(id: Int, mapper: (
+    id: Int,
+    required_oids: OidSet,
+    optional_oids: OidSet?,
+  ) -> T): Many<T>
+
+  /**
+   * ```sql
+   * SELECT * FROM oid_group WHERE id = ?
+   * ```
+   */
+  public fun findOidGroupById(id: Int): Many<OidGroup> = findOidGroupById(id, ::OidGroup)
+
+  /**
+   * ```sql
+   * SELECT EXISTS(SELECT 1 FROM oid_group WHERE id = ?)
+   * ```
+   */
+  @Throws(SQLException::class)
+  public fun <T : Any> existsOidGroupById(id: Int, mapper: (exists: Boolean) -> T): T
+
+  /**
+   * ```sql
+   * SELECT EXISTS(SELECT 1 FROM oid_group WHERE id = ?)
+   * ```
+   */
+  @Throws(SQLException::class)
+  public fun existsOidGroupById(id: Int): Boolean = existsOidGroupById(id, ::inputValue)
+
+  /**
+   * ```sql
+   * DELETE FROM oid_group WHERE id = ?
+   * ```
+   *
+   * @return An array containing the result of each batch. The array has the same number as elements as [stream]
+   *         had. The number in each slot can have one of several meanings:
+   *         1. A number greater than or equal to zero -- indicates that the
+   *            command was processed successfully and is an update count giving the
+   *            number of rows in the database that were affected by the command's execution
+   *         2. A value of [SUCCESS_NO_INFO] -- indicates that the command was processed successfully
+   *            but that the number of rows affected is unknown. pgjdbc reports this for `INSERT` statements when the
+   *            connection sets `reWriteBatchedInserts=true`, because it merges the batch into multi-row statements
+   *         3. A value of [EXECUTE_FAILED] -- indicates that the command failed to execute
+   *            successfully and occurs only if a driver continues to process commands after a command fails
+   */
+  @Throws(SQLException::class)
+  public fun <Input : Any> deleteOidGroupById(
+    stream: Iterable<Input>,
+    id: (Input) -> Int,
+    batchSize: Int,
+  ): IntArray
+
+  /**
+   * ```sql
+   * DELETE FROM oid_group WHERE id = ?
+   * ```
+   *
+   * Uses a batch size of 100.
+   *
+   * @return An array containing the result of each batch. The array has the same number as elements as [stream]
+   *         had. The number in each slot can have one of several meanings:
+   *         1. A number greater than or equal to zero -- indicates that the
+   *            command was processed successfully and is an update count giving the
+   *            number of rows in the database that were affected by the command's execution
+   *         2. A value of [SUCCESS_NO_INFO] -- indicates that the command was processed successfully
+   *            but that the number of rows affected is unknown. pgjdbc reports this for `INSERT` statements when the
+   *            connection sets `reWriteBatchedInserts=true`, because it merges the batch into multi-row statements
+   *         3. A value of [EXECUTE_FAILED] -- indicates that the command failed to execute
+   *            successfully and occurs only if a driver continues to process commands after a command fails
+   */
+  @Throws(SQLException::class)
+  public fun <Input : Any> deleteOidGroupById(stream: Iterable<Input>, id: (Input) -> Int): IntArray = deleteOidGroupById(stream, id, 100)
+
+  /**
+   * ```sql
+   * DELETE FROM oid_group WHERE id = ?
+   * ```
+   *
+   * @return The number of rows updated.
+   */
+  @Throws(SQLException::class)
+  public fun deleteOidGroupById(id: Int): Int
+
+  /**
+   * ```sql
+   * SELECT * FROM oid_group
+   * ```
+   */
+  public fun <T : Any> findAllOidGroup(mapper: (
+    id: Int,
+    required_oids: OidSet,
+    optional_oids: OidSet?,
+  ) -> T): Many<T>
+
+  /**
+   * ```sql
+   * SELECT * FROM oid_group
+   * ```
+   */
+  public fun findAllOidGroup(): Many<OidGroup> = findAllOidGroup(::OidGroup)
+
+  public fun <T : Any> findAllOidGroupDynamically(mapper: (
+    id: Int,
+    required_oids: OidSet,
+    optional_oids: OidSet?,
+  ) -> T): Query<T>
+
+  public fun findAllOidGroupDynamically(): Query<OidGroup> = findAllOidGroupDynamically(::OidGroup)
+
+  /**
+   * ```sql
+   * SELECT COUNT(*) FROM oid_group
+   * ```
+   */
+  @Throws(SQLException::class)
+  public fun <T : Any> countOidGroup(mapper: (count: Long) -> T): T
+
+  /**
+   * ```sql
+   * SELECT COUNT(*) FROM oid_group
+   * ```
+   */
+  @Throws(SQLException::class)
+  public fun countOidGroup(): Long = countOidGroup(::inputValue)
+
+  /**
+   * ```sql
+   * DELETE FROM oid_group
+   * ```
+   *
+   * @return The number of rows updated.
+   */
+  @Throws(SQLException::class)
+  public fun deleteAllOidGroup(): Int
+
+  /**
+   * ```sql
    * INSERT INTO order_item (order_id, item_id, quantity, price) VALUES (?, ?, ?, ?)
    * ```
    *

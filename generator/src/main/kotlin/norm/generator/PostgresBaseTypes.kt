@@ -1,9 +1,3 @@
-// PostgresBaseType is the only top-level class in this file, but the file also holds
-// POSTGRES_BASE_TYPES and the functions that read it (resolveWireCodec,
-// postgresArrayElementTypeName) — deliberately, per this file's role as the single home for
-// Postgres base-type mapping, not a naming slip.
-@file:Suppress("MatchingDeclarationName")
-
 package norm.generator
 
 import com.squareup.kotlinpoet.asClassName
@@ -17,34 +11,16 @@ import java.time.OffsetTime
 import java.util.UUID
 
 /**
- * One Postgres base type Norm maps to Kotlin, keyed in [POSTGRES_BASE_TYPES] by its canonical or
- * SQL-standard spelling.
+ * Wire codec for each Postgres base type name Norm maps to Kotlin, keyed by canonical or SQL-standard
+ * spelling. Read through [resolveWireCodec].
  *
- * @property codec Wire-level JDBC access for this type, shared by a plain (adapterless) column's
- *   [ScalarSqlMappable] and by the same type behind a `ColumnAdapter` (an enum, a domain, or a
- *   user type mapping).
+ * Includes the `serial` pseudo-types, which a plain column can report but which can never be a
+ * domain's base type.
  */
-internal class PostgresBaseType(val codec: WireCodec)
-
-/**
- * Every canonical Postgres base type name [TypeRepository.resolveBaseType] accepts, keyed by name
- * (after stripping a `pg_catalog.` qualification — see [TypeRepository.resolveBaseType]).
- *
- * Includes the `serial`/`smallserial`/`bigserial` pseudo-types even though Postgres rejects
- * `CREATE DOMAIN ... AS serial` outright (`type "serial" does not exist` on a live server; a
- * domain's base is always a real, registered `pg_type`, so `domain.baseType` can never actually be
- * one of these), and even though [resolveWireCodec]'s only other callers
- * ([TypeRepository.buildUserConfiguredMappable]'s user-configured type mappings) also only ever see
- * the real, JDBC-reported type name, never a serial alias: a plain column still needs
- * [PostgresBaseType.codec] for one, so the row belongs here regardless.
- *
- * [register]'s `check` guards against a name repeated across two calls silently overwriting the
- * earlier row — `vararg` alone would let that pass unnoticed.
- */
-internal val POSTGRES_BASE_TYPES: Map<String, PostgresBaseType> = buildMap {
+internal val POSTGRES_BASE_TYPES: Map<String, WireCodec> = buildMap {
   fun register(codec: WireCodec, vararg names: String) {
     for (name in names) {
-      check(put(name, PostgresBaseType(codec)) == null) { "duplicate base type name: $name" }
+      check(put(name, codec) == null) { "duplicate base type name: $name" }
     }
   }
 
@@ -114,11 +90,8 @@ internal val POSTGRES_BASE_TYPES: Map<String, PostgresBaseType> = buildMap {
     "string",
   )
 
-  // Scalar oid maps to Blob: pgjdbc's setBlob() creates a Postgres large object and stores its oid,
-  // the standard large-object convention, via the plain named getBlob()/setBlob() methods (no
-  // class-hint or Types constant needed). oid[] does not share this mapping (see
-  // TypeRepository.tryResolveStandardType) because an array of large-object handles has no coherent
-  // JDBC semantics, and real-world oid[] columns hold plain catalog identifiers, not large objects.
+  // pgjdbc's setBlob() creates a Postgres large object and stores its oid, through the plain named
+  // getBlob()/setBlob() methods. resolveWireCodec maps oid[] separately.
   register(
     ObjectGetterCodec(Blob::class.asTypeName(), "getBlob", "setBlob", "BLOB"),
     "oid",
@@ -202,11 +175,10 @@ internal val POSTGRES_BASE_TYPES: Map<String, PostgresBaseType> = buildMap {
  * [java.sql.Connection.createArrayOf].
  *
  * The driver appends `[]` to this name and looks the result up in `pg_type`, so it must be a
- * canonical `pg_type` name. [TypeRepository.resolveBaseType] additionally accepts SQL spellings
- * (`integer`, `boolean`, `double precision`) and `pg_catalog.`-qualified names; without folding
- * those here, `postgresArrayElementTypeName("integer")` would return `"integer"` verbatim and
- * `createArrayOf` would fail with `Unable to find server array type for provided name {0}`, since
- * `pg_type` has no row named `integer` — only `int4`.
+ * canonical `pg_type` name. [resolveWireCodec] accepts SQL spellings (`integer`, `boolean`,
+ * `double precision`) and `pg_catalog.`-qualified names. `pg_type` has no row named `integer`, so
+ * passing that spelling through makes `createArrayOf` fail with
+ * `Unable to find server array type for provided name {0}`.
  *
  * Every branch below was checked against a live PostgreSQL 17 server via
  * `SELECT typname FROM pg_type WHERE oid = to_regtype(?)`: every alias here resolves to the
@@ -234,37 +206,42 @@ internal fun postgresArrayElementTypeName(typeName: String): String =
   }
 
 /**
- * Maps a Postgres base type name to its [WireCodec], or returns `null` if unsupported.
+ * Maps a Postgres type name to its [WireCodec], or returns `null` if Norm does not map it.
  *
- * Delegates to [POSTGRES_BASE_TYPES], the single source of truth for both a plain column's
- * [SqlMappable] and its wire-level [WireCodec] — a domain over any base type
- * [TypeRepository.resolveBaseType] itself supports (e.g. `CREATE DOMAIN d AS timestamptz`) always
- * resolves here too, since both come from the same row. [TypeRepository]'s domain resolution
- * chains through this function (see [TypeRepository.tryResolveDomainType] and
- * [domainKotlinWireType]); its `error()` calls are reachable
- * only for a base type [TypeRepository.resolveBaseType] itself does not support either (e.g. `xml`,
- * `interval`, `money` — Postgres allows a domain over any of these, but Norm has never mapped them
- * to a Kotlin type as a plain column type, so the same limitation applies to a domain built on
- * one). That failure is intentional: a clear, immediate `error()` naming the unsupported type is
- * preferable to silently guessing a mapping for a type Norm has no tested behavior for.
+ * An array result is an [ArrayWireCodec] over the element codec, with the element type named
+ * through [postgresArrayElementTypeName]. An enum or domain element has no
+ * [POSTGRES_BASE_TYPES] key and returns `null`.
  *
- * [baseTypeName] may also be a Postgres array type name (a leading `_`, e.g. `"_int4"`) — reached
- * for a domain over an array (`CREATE DOMAIN int_set AS int[]`). That resolves to an
- * [ArrayWireCodec] over the stripped element name's own [PostgresBaseType.codec], with one
- * exclusion: `"_oid"` always returns `null` here, even though `"oid"` itself is a registered key.
- * Scalar `oid` maps to [java.sql.Blob] (a large-object handle — see [POSTGRES_BASE_TYPES]'s `oid`
- * row), but a plain `oid[]` column maps to `Array<Long?>` ([TypeRepository.tryResolveStandardType]):
- * an array of large-object handles has no coherent JDBC semantics, and real-world `oid[]` columns
- * hold plain catalog identifiers. Resolving `"_oid"` to `Array<Blob?>` here would silently
- * contradict that, so it is excluded explicitly. An array of
- * an enum or of a domain (`_mood`, `_email`) needs no such exclusion: the stripped element name
- * (`"mood"`, `"email"`) is never a [POSTGRES_BASE_TYPES] key, so the lookup below already returns
- * `null` for those.
+ * Scalar `oid` maps to [Blob] because pgjdbc's `setBlob` creates a large object. `oid[]`
+ * maps to `Array<Long?>` because an array of large-object handles has no coherent JDBC semantics,
+ * and real-world `oid[]` columns hold catalog identifiers. `oid` is an unsigned 32-bit integer, so
+ * `Long` is needed for values above `Int.MAX_VALUE`.
+ *
+ * `Long` is wider than `oid`'s range of `0..4294967295`. The driver wraps a negative value to its
+ * unsigned equivalent on write (`-1L` is read back as `4294967295`), and Postgres rejects a larger
+ * value with "value out of range". Callers keep bound values within range; the mapping does not
+ * validate it.
+ *
+ * @param typeName Postgres type name, optionally qualified with `pg_catalog.`. For an array, the
+ *   name of the element type.
+ * @param isArray whether the type is an array of [typeName].
  */
-internal fun resolveWireCodec(baseTypeName: String): WireCodec? {
-  POSTGRES_BASE_TYPES[baseTypeName]?.let { return it.codec }
-  if (!baseTypeName.startsWith("_") || baseTypeName == "_oid") return null
-  val elementTypeName = baseTypeName.removePrefix("_")
-  val elementCodec = POSTGRES_BASE_TYPES[elementTypeName]?.codec ?: return null
-  return ArrayWireCodec(elementCodec, elementTypeName)
+internal fun resolveWireCodec(typeName: String, isArray: Boolean): WireCodec? {
+  val canonicalName = typeName.removePrefix("pg_catalog.")
+  if (!isArray) return POSTGRES_BASE_TYPES[canonicalName]
+  val elementCodec = POSTGRES_BASE_TYPES[if (canonicalName == "oid") "int8" else canonicalName] ?: return null
+  return ArrayWireCodec(elementCodec, postgresArrayElementTypeName(typeName))
+}
+
+/**
+ * Resolves the [WireCodec] for a [Domain.baseType].
+ *
+ * A name with a leading `_` is a Postgres array type whose element type is the rest of the name
+ * (`"_int4"` for `CREATE DOMAIN int_set AS int[]`). Any other name is scalar. Returns `null` when
+ * [resolveWireCodec] does, as for `xml`, an array of an enum, or an array of a domain.
+ */
+internal fun resolveDomainBaseWireCodec(baseTypeName: String): WireCodec? = if (baseTypeName.startsWith("_")) {
+  resolveWireCodec(baseTypeName.removePrefix("_"), isArray = true)
+} else {
+  resolveWireCodec(baseTypeName, isArray = false)
 }

@@ -75,3 +75,12 @@ CREATE TABLE tag_group (
   required_tags int_set NOT NULL,
   optional_tags int_set
 );
+
+-- Domain over oid[]: elements map to Long, unlike scalar oid's Blob mapping.
+CREATE DOMAIN oid_set AS OID[];
+
+CREATE TABLE oid_group (
+  id SERIAL PRIMARY KEY,
+  required_oids oid_set NOT NULL,
+  optional_oids oid_set
+);
