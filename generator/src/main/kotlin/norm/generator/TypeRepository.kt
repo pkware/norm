@@ -215,7 +215,7 @@ internal class TypeRepository(
         val parameter = ParameterSpec(column.name, columnType)
         primaryConstructor.addParameter(parameter)
         mapperParameters.add(parameter)
-        mapperArguments.add(resolveMappableType(column).resultSetAction(index + columnOffset))
+        mapperArguments.add(resolveMappableType(column).read(index + columnOffset))
         typeBeingDefined.addProperty(
           PropertySpec.builder(column.name, columnType)
             .initializer(column.name)
@@ -289,7 +289,7 @@ internal class TypeRepository(
 
           secondaryConstructor!!.addParameter(parameter)
           mapperParameters.add(parameter)
-          mapperArguments.add(resolveMappableType(embeddedColumn).resultSetAction(index))
+          mapperArguments.add(resolveMappableType(embeddedColumn).read(index))
           index++
 
           embeddedTypeConstructorInvocation.addStatement("%N,", parameter)
@@ -311,7 +311,7 @@ internal class TypeRepository(
         secondaryToPrimaryConstructorInputs.add(CodeBlock.of("%N", parameter))
 
         mapperParameters.add(parameter)
-        mapperArguments.add(resolveMappableType(column).resultSetAction(index))
+        mapperArguments.add(resolveMappableType(column).read(index))
         index++
         columnType
       }
@@ -423,18 +423,43 @@ internal class TypeRepository(
     val adapterPropertyName = userAdapterPropertyName(mapping)
     val codec = resolveAdapterWireCodec(postgresType)
 
-    if (isArray) {
-      domainsByName[postgresType]?.let { rejectArrayOfArrayBasedDomain(postgresType, it) }
-      return AdaptedArrayTypeSqlMappable(
-        applicationTypeName = applicationTypeName,
-        adapterPropertyName = adapterPropertyName,
-        columnNotNull = notNull,
-        postgresTypeName = postgresType,
-        elementCodec = codec,
-        domainBaseTypeName = domainsByName[postgresType]?.baseType,
-      )
-    }
-    return AdaptedTypeSqlMappable(applicationTypeName, adapterPropertyName, notNull, codec)
+    if (isArray) domainsByName[postgresType]?.let { rejectArrayOfArrayBasedDomain(postgresType, it) }
+    return adapted(
+      applicationTypeName,
+      adapterPropertyName,
+      notNull,
+      isArray,
+      postgresType,
+      codec,
+      domainsByName[postgresType]?.baseType,
+    )
+  }
+
+  /**
+   * Builds an [AdaptedArrayTypeSqlMappable] when [isArray] is `true`, otherwise an [AdaptedTypeSqlMappable].
+   *
+   * @param domainBaseTypeName canonical Postgres name of the domain's base type, `null` when [postgresTypeName]
+   *   is not a domain. Used only for arrays.
+   */
+  private fun adapted(
+    applicationTypeName: TypeName,
+    adapterPropertyName: String,
+    notNull: Boolean,
+    isArray: Boolean,
+    postgresTypeName: String,
+    codec: WireCodec,
+    domainBaseTypeName: String?,
+  ): SqlMappable = if (isArray) {
+    AdaptedArrayTypeSqlMappable(
+      applicationTypeName = applicationTypeName,
+      adapterPropertyName = adapterPropertyName,
+      columnNotNull = notNull,
+      postgresTypeName = postgresTypeName,
+      elementCodec = codec,
+      domainBaseTypeName = domainBaseTypeName,
+    )
+  } else {
+    AdaptedTypeSqlMappable(applicationTypeName, adapterPropertyName, notNull, codec)
   }
 
   /**
@@ -468,17 +493,15 @@ internal class TypeRepository(
     val adapterType = GeneratedAdapterType.Enum(enumDefinition, packageName)
     referencedAdapterTypeSet.add(adapterType)
 
-    if (isArray) {
-      return AdaptedArrayTypeSqlMappable(
-        applicationTypeName = adapterType.className,
-        adapterPropertyName = adapterType.adapterPropertyName,
-        columnNotNull = notNull,
-        postgresTypeName = typeName,
-        elementCodec = ENUM_CODEC,
-        domainBaseTypeName = null,
-      )
-    }
-    return AdaptedTypeSqlMappable(adapterType.className, adapterType.adapterPropertyName, notNull, ENUM_CODEC)
+    return adapted(
+      adapterType.className,
+      adapterType.adapterPropertyName,
+      notNull,
+      isArray,
+      typeName,
+      ENUM_CODEC,
+      null,
+    )
   }
 
   /**
@@ -517,17 +540,15 @@ internal class TypeRepository(
 
     val codec = resolveDomainBaseWireCodec(domain.baseType) ?: error(unsupportedDomainBaseTypeMessage(domain))
 
-    if (isArray) {
-      return AdaptedArrayTypeSqlMappable(
-        applicationTypeName = adapterType.className,
-        adapterPropertyName = adapterType.adapterPropertyName,
-        columnNotNull = notNull,
-        postgresTypeName = typeName,
-        elementCodec = codec,
-        domainBaseTypeName = domain.baseType,
-      )
-    }
-    return AdaptedTypeSqlMappable(adapterType.className, adapterType.adapterPropertyName, notNull, codec)
+    return adapted(
+      adapterType.className,
+      adapterType.adapterPropertyName,
+      notNull,
+      isArray,
+      typeName,
+      codec,
+      domain.baseType,
+    )
   }
 
   /**

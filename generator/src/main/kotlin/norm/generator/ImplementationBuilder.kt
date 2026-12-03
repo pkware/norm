@@ -391,7 +391,7 @@ private fun bindStatement(
 ): CodeBlock {
   val parameterNameReference = CodeBlock.of("%N", statement.getParameterName(binding.parameterIndex))
   val value = nameTransform(parameterNameReference)
-  return binding.mappable.statementAction(CodeBlock.of("%L", binding.jdbcPosition), value)
+  return binding.mappable.bind(CodeBlock.of("%L", binding.jdbcPosition), value)
 }
 
 /**
@@ -430,7 +430,7 @@ private fun FunSpec.Builder.bindOptional(
 ) {
   beginControlFlow("if (%L)", condition)
   declareIndex()
-  addStatement("%L", mappable.statementAction(CodeBlock.of("%N", indexReference), value))
+  addStatement("%L", mappable.bind(CodeBlock.of("%N", indexReference), value))
   endControlFlow()
 }
 

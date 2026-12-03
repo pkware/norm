@@ -762,7 +762,7 @@ class ColumnTypeMappingTest {
     @Test
     fun `non-null int array reads element-wise with a wasNull check`() {
       val col = column("tags", type = "int4", isArray = true, notNull = true)
-      val accessor = typeRepository.resolveMappableType(col).resultSetAction(1)
+      val accessor = typeRepository.resolveMappableType(col).read(1)
       val accessorString = accessor.toString()
 
       assertThat(accessorString).contains("getArray(1).")
@@ -772,7 +772,7 @@ class ColumnTypeMappingTest {
     @Test
     fun `nullable int array uses a safe call before mapElements`() {
       val col = column("tags", type = "int4", isArray = true, notNull = false)
-      val accessor = typeRepository.resolveMappableType(col).resultSetAction(1)
+      val accessor = typeRepository.resolveMappableType(col).read(1)
       val accessorString = accessor.toString()
 
       assertThat(accessorString).contains("getArray(1)?.")
@@ -782,14 +782,14 @@ class ColumnTypeMappingTest {
     @Test
     fun `text array reads elements with getString`() {
       val col = column("labels", type = "text", isArray = true, notNull = true)
-      val accessor = typeRepository.resolveMappableType(col).resultSetAction(1)
+      val accessor = typeRepository.resolveMappableType(col).read(1)
       assertThat(accessor.toString()).contains("norm.mapElements { getString(2) }")
     }
 
     @Test
     fun `UUID array reads elements with getObject`() {
       val col = column("user_ids", type = "uuid", isArray = true, notNull = true)
-      val accessor = typeRepository.resolveMappableType(col).resultSetAction(1)
+      val accessor = typeRepository.resolveMappableType(col).read(1)
       assertThat(accessor.toString())
         .contains("norm.mapElements { getObject(2, java.util.UUID::class.java) }")
     }
@@ -797,21 +797,21 @@ class ColumnTypeMappingTest {
     @Test
     fun `jsonb array reads elements with getString`() {
       val col = column("tags", type = "jsonb", isArray = true, notNull = true)
-      val accessor = typeRepository.resolveMappableType(col).resultSetAction(1)
+      val accessor = typeRepository.resolveMappableType(col).read(1)
       assertThat(accessor.toString()).contains("norm.mapElements { getString(2) }")
     }
 
     @Test
     fun `json array reads elements with getString`() {
       val col = column("payloads", type = "json", isArray = true, notNull = true)
-      val accessor = typeRepository.resolveMappableType(col).resultSetAction(1)
+      val accessor = typeRepository.resolveMappableType(col).read(1)
       assertThat(accessor.toString()).contains("norm.mapElements { getString(2) }")
     }
 
     @Test
     fun `date array reads elements as LocalDate`() {
       val col = column("holidays", type = "date", isArray = true, notNull = true)
-      val accessor = typeRepository.resolveMappableType(col).resultSetAction(1)
+      val accessor = typeRepository.resolveMappableType(col).read(1)
       assertThat(accessor.toString())
         .contains("norm.mapElements { getObject(2, java.time.LocalDate::class.java) }")
     }
@@ -819,7 +819,7 @@ class ColumnTypeMappingTest {
     @Test
     fun `timetz array reads elements as OffsetTime, preserving the offset`() {
       val col = column("event_times", type = "timetz", isArray = true, notNull = true)
-      val accessor = typeRepository.resolveMappableType(col).resultSetAction(1)
+      val accessor = typeRepository.resolveMappableType(col).read(1)
       assertThat(accessor.toString())
         .contains("norm.mapElements { getObject(2, java.time.OffsetTime::class.java) }")
     }
@@ -827,7 +827,7 @@ class ColumnTypeMappingTest {
     @Test
     fun `bytea array reads elements with getBytes`() {
       val col = column("blobs", type = "bytea", isArray = true, notNull = true)
-      val accessor = typeRepository.resolveMappableType(col).resultSetAction(1)
+      val accessor = typeRepository.resolveMappableType(col).read(1)
       assertThat(accessor.toString()).contains("norm.mapElements { getBytes(2) }")
     }
 
@@ -837,7 +837,7 @@ class ColumnTypeMappingTest {
       // use the nullable InstantViaOffsetDateTimeCodec form. The non-null form would NPE on a NULL
       // element.
       val col = column("moments", type = "timestamptz", isArray = true, notNull = true)
-      val accessor = typeRepository.resolveMappableType(col).resultSetAction(1)
+      val accessor = typeRepository.resolveMappableType(col).read(1)
       assertThat(accessor.toString())
         .contains("norm.mapElements { getObject(2, java.time.OffsetDateTime::class.java)?.toInstant() }")
     }
@@ -846,14 +846,14 @@ class ColumnTypeMappingTest {
     fun `non-null int array element read uses a wasNull check`() {
       // Same reason as the timestamptz case: getInt on a NULL element returns 0, not `null`.
       val col = column("tags", type = "int4", isArray = true, notNull = true)
-      val accessor = typeRepository.resolveMappableType(col).resultSetAction(1)
+      val accessor = typeRepository.resolveMappableType(col).read(1)
       assertThat(accessor.toString()).contains("getInt(2).takeUnless { wasNull() }")
     }
 
     @Test
     fun `array reads emit no unchecked cast`() {
       val col = column("tags", type = "int4", isArray = true, notNull = true)
-      val accessor = typeRepository.resolveMappableType(col).resultSetAction(1)
+      val accessor = typeRepository.resolveMappableType(col).read(1)
       assertThat(accessor.toString()).doesNotContain("UNCHECKED_CAST")
     }
 
@@ -862,7 +862,7 @@ class ColumnTypeMappingTest {
       // oid is an unsigned 32-bit integer; getInt throws on values above Int.MAX_VALUE, so the
       // element read must go through getLong, unlike the scalar oid column's Blob mapping.
       val col = column("owner_ids", type = "oid", isArray = true, notNull = true)
-      val accessor = typeRepository.resolveMappableType(col).resultSetAction(1)
+      val accessor = typeRepository.resolveMappableType(col).read(1)
       assertThat(accessor.toString()).contains("norm.mapElements { getLong(2).takeUnless { wasNull() } }")
     }
   }
@@ -873,7 +873,7 @@ class ColumnTypeMappingTest {
     @Test
     fun `non-null jsonb array writes via setArray and toSqlArray`() {
       val col = column("tags", type = "jsonb", isArray = true, notNull = true)
-      val setter = typeRepository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("tags"))
+      val setter = typeRepository.resolveMappableType(col).bind(index(1), CodeBlock.of("tags"))
       val setterString = setter.toString()
 
       assertThat(setterString).contains("setArray(1, ")
@@ -883,7 +883,7 @@ class ColumnTypeMappingTest {
     @Test
     fun `nullable jsonb array writes via setArray with setNull fallback`() {
       val col = column("tags", type = "jsonb", isArray = true, notNull = false)
-      val setter = typeRepository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("tags"))
+      val setter = typeRepository.resolveMappableType(col).bind(index(1), CodeBlock.of("tags"))
       val setterString = setter.toString()
 
       assertThat(setterString).contains("tags?.let { setArray(1, it.")
@@ -895,49 +895,49 @@ class ColumnTypeMappingTest {
     fun `json array writes with the json element type name`() {
       // A bare setObject would send character varying[], which Postgres rejects for json[].
       val col = column("payloads", type = "json", isArray = true, notNull = true)
-      val setter = typeRepository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("payloads"))
+      val setter = typeRepository.resolveMappableType(col).bind(index(1), CodeBlock.of("payloads"))
       assertThat(setter.toString()).contains("""norm.toSqlArray(connection, "json")""")
     }
 
     @Test
     fun `date array writes with the date element type name`() {
       val col = column("holidays", type = "date", isArray = true, notNull = true)
-      val setter = typeRepository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("holidays"))
+      val setter = typeRepository.resolveMappableType(col).bind(index(1), CodeBlock.of("holidays"))
       assertThat(setter.toString()).contains("""norm.toSqlArray(connection, "date")""")
     }
 
     @Test
     fun `timestamptz array writes with the timestamptz element type name`() {
       val col = column("moments", type = "timestamptz", isArray = true, notNull = true)
-      val setter = typeRepository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("moments"))
+      val setter = typeRepository.resolveMappableType(col).bind(index(1), CodeBlock.of("moments"))
       assertThat(setter.toString()).contains("""norm.toSqlArray(connection, "timestamptz")""")
     }
 
     @Test
     fun `int array writes with the canonical int4 element type name`() {
       val col = column("counts", type = "integer", isArray = true, notNull = true)
-      val setter = typeRepository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("counts"))
+      val setter = typeRepository.resolveMappableType(col).bind(index(1), CodeBlock.of("counts"))
       assertThat(setter.toString()).contains("""norm.toSqlArray(connection, "int4")""")
     }
 
     @Test
     fun `pg_catalog prefixed element type is canonicalized`() {
       val col = column("counts", type = "pg_catalog.int4", isArray = true, notNull = true)
-      val setter = typeRepository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("counts"))
+      val setter = typeRepository.resolveMappableType(col).bind(index(1), CodeBlock.of("counts"))
       assertThat(setter.toString()).contains("""norm.toSqlArray(connection, "int4")""")
     }
 
     @Test
     fun `bytea array writes with the bytea element type name`() {
       val col = column("blobs", type = "bytea", isArray = true, notNull = true)
-      val setter = typeRepository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("blobs"))
+      val setter = typeRepository.resolveMappableType(col).bind(index(1), CodeBlock.of("blobs"))
       assertThat(setter.toString()).contains("""norm.toSqlArray(connection, "bytea")""")
     }
 
     @Test
     fun `oid array writes with the oid element type name`() {
       val col = column("owner_ids", type = "oid", isArray = true, notNull = true)
-      val setter = typeRepository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("owner_ids"))
+      val setter = typeRepository.resolveMappableType(col).bind(index(1), CodeBlock.of("owner_ids"))
       assertThat(setter.toString()).contains("""norm.toSqlArray(connection, "oid")""")
     }
   }
@@ -952,9 +952,9 @@ class ColumnTypeMappingTest {
 
       assertThat(typeRepository.resolveColumnType(col))
         .isEqualTo(ARRAY.parameterizedBy(INT.copy(nullable = true)))
-      assertThat(mappable.resultSetAction(1).toString())
+      assertThat(mappable.read(1).toString())
         .isEqualTo("getArray(1).norm.mapElements { getInt(2).takeUnless { wasNull() } }")
-      assertThat(mappable.statementAction(index(1), CodeBlock.of("counts")).toString())
+      assertThat(mappable.bind(index(1), CodeBlock.of("counts")).toString())
         .isEqualTo("setArray(1, counts.norm.toSqlArray(connection, \"int4\"))")
     }
 
@@ -965,9 +965,9 @@ class ColumnTypeMappingTest {
 
       assertThat(typeRepository.resolveColumnType(col))
         .isEqualTo(ARRAY.parameterizedBy(INT.copy(nullable = true)).copy(nullable = true))
-      assertThat(mappable.resultSetAction(1).toString())
+      assertThat(mappable.read(1).toString())
         .isEqualTo("getArray(1)?.norm.mapElements { getInt(2).takeUnless { wasNull() } }")
-      assertThat(mappable.statementAction(index(1), CodeBlock.of("counts")).toString())
+      assertThat(mappable.bind(index(1), CodeBlock.of("counts")).toString())
         .isEqualTo(
           "counts?.let { setArray(1, it.norm.toSqlArray(connection, \"int4\")) } ?: setNull(1, java.sql.Types.ARRAY)",
         )
@@ -980,9 +980,9 @@ class ColumnTypeMappingTest {
 
       assertThat(typeRepository.resolveColumnType(col))
         .isEqualTo(ARRAY.parameterizedBy(Instant::class.asTypeName().copy(nullable = true)))
-      assertThat(mappable.resultSetAction(1).toString())
+      assertThat(mappable.read(1).toString())
         .isEqualTo("getArray(1).norm.mapElements { getObject(2, java.time.OffsetDateTime::class.java)?.toInstant() }")
-      assertThat(mappable.statementAction(index(1), CodeBlock.of("moments")).toString())
+      assertThat(mappable.bind(index(1), CodeBlock.of("moments")).toString())
         .isEqualTo("setArray(1, moments.norm.toSqlArray(connection, \"timestamptz\"))")
     }
 
@@ -993,10 +993,10 @@ class ColumnTypeMappingTest {
 
       assertThat(typeRepository.resolveColumnType(col))
         .isEqualTo(ARRAY.parameterizedBy(Instant::class.asTypeName().copy(nullable = true)).copy(nullable = true))
-      assertThat(mappable.resultSetAction(1).toString()).isEqualTo(
+      assertThat(mappable.read(1).toString()).isEqualTo(
         "getArray(1)?.norm.mapElements { getObject(2, java.time.OffsetDateTime::class.java)?.toInstant() }",
       )
-      assertThat(mappable.statementAction(index(1), CodeBlock.of("moments")).toString()).isEqualTo(
+      assertThat(mappable.bind(index(1), CodeBlock.of("moments")).toString()).isEqualTo(
         "moments?.let { setArray(1, it.norm.toSqlArray(connection, \"timestamptz\")) } ?: " +
           "setNull(1, java.sql.Types.ARRAY)",
       )
@@ -1009,9 +1009,9 @@ class ColumnTypeMappingTest {
 
       assertThat(typeRepository.resolveColumnType(col))
         .isEqualTo(ARRAY.parameterizedBy(LONG.copy(nullable = true)))
-      assertThat(mappable.resultSetAction(1).toString())
+      assertThat(mappable.read(1).toString())
         .isEqualTo("getArray(1).norm.mapElements { getLong(2).takeUnless { wasNull() } }")
-      assertThat(mappable.statementAction(index(1), CodeBlock.of("owner_ids")).toString())
+      assertThat(mappable.bind(index(1), CodeBlock.of("owner_ids")).toString())
         .isEqualTo("setArray(1, owner_ids.norm.toSqlArray(connection, \"oid\"))")
     }
 
@@ -1022,9 +1022,9 @@ class ColumnTypeMappingTest {
 
       assertThat(typeRepository.resolveColumnType(col))
         .isEqualTo(ARRAY.parameterizedBy(LONG.copy(nullable = true)).copy(nullable = true))
-      assertThat(mappable.resultSetAction(1).toString())
+      assertThat(mappable.read(1).toString())
         .isEqualTo("getArray(1)?.norm.mapElements { getLong(2).takeUnless { wasNull() } }")
-      assertThat(mappable.statementAction(index(1), CodeBlock.of("owner_ids")).toString()).isEqualTo(
+      assertThat(mappable.bind(index(1), CodeBlock.of("owner_ids")).toString()).isEqualTo(
         "owner_ids?.let { setArray(1, it.norm.toSqlArray(connection, \"oid\")) } ?: setNull(1, java.sql.Types.ARRAY)",
       )
     }
@@ -1139,7 +1139,7 @@ class ColumnTypeMappingTest {
     @Test
     fun `non-null timestamptz reads via OffsetDateTime and converts to Instant`() {
       val col = column("updated_at", type = "timestamptz")
-      val accessor = typeRepository.resolveMappableType(col).resultSetAction(1)
+      val accessor = typeRepository.resolveMappableType(col).read(1)
       assertThat(accessor.toString())
         .isEqualTo("getObject(1, java.time.OffsetDateTime::class.java).toInstant()")
     }
@@ -1147,7 +1147,7 @@ class ColumnTypeMappingTest {
     @Test
     fun `nullable timestamptz reads via OffsetDateTime with safe call`() {
       val col = column("updated_at", type = "timestamptz", notNull = false)
-      val accessor = typeRepository.resolveMappableType(col).resultSetAction(1)
+      val accessor = typeRepository.resolveMappableType(col).read(1)
       assertThat(accessor.toString())
         .isEqualTo("getObject(1, java.time.OffsetDateTime::class.java)?.toInstant()")
     }
@@ -1155,7 +1155,7 @@ class ColumnTypeMappingTest {
     @Test
     fun `non-null timestamptz writes via OffsetDateTime ofInstant`() {
       val col = column("updated_at", type = "timestamptz")
-      val setter = typeRepository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("updated_at"))
+      val setter = typeRepository.resolveMappableType(col).bind(index(1), CodeBlock.of("updated_at"))
       assertThat(setter.toString())
         .isEqualTo("setObject(1, java.time.OffsetDateTime.ofInstant(updated_at, java.time.ZoneOffset.UTC))")
     }
@@ -1163,7 +1163,7 @@ class ColumnTypeMappingTest {
     @Test
     fun `nullable timestamptz writes via OffsetDateTime with setNull fallback`() {
       val col = column("updated_at", type = "timestamptz", notNull = false)
-      val setter = typeRepository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("updated_at"))
+      val setter = typeRepository.resolveMappableType(col).bind(index(1), CodeBlock.of("updated_at"))
       val setterString = setter.toString()
       assertThat(setterString).contains("OffsetDateTime.ofInstant(it, java.time.ZoneOffset.UTC)")
       assertThat(setterString).contains("setNull(1,")
@@ -1176,7 +1176,7 @@ class ColumnTypeMappingTest {
     @Test
     fun `non-null jsonb writes via setObject with Types OTHER`() {
       val col = column("metadata", type = "jsonb")
-      val setter = typeRepository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("metadata"))
+      val setter = typeRepository.resolveMappableType(col).bind(index(1), CodeBlock.of("metadata"))
       assertThat(setter.toString()).isEqualTo("setObject(1, metadata, java.sql.Types.OTHER)")
     }
 
@@ -1185,14 +1185,14 @@ class ColumnTypeMappingTest {
       // pgjdbc's `setObject(index, null, targetSqlType)` delegates to `setNull(index, targetSqlType)`,
       // so the nullable case needs no separate branch.
       val col = column("metadata", type = "jsonb", notNull = false)
-      val setter = typeRepository.resolveMappableType(col).statementAction(index(2), CodeBlock.of("metadata"))
+      val setter = typeRepository.resolveMappableType(col).bind(index(2), CodeBlock.of("metadata"))
       assertThat(setter.toString()).isEqualTo("setObject(2, metadata, java.sql.Types.OTHER)")
     }
 
     @Test
     fun `jsonb reads via getString`() {
       val col = column("metadata", type = "jsonb", notNull = false)
-      val accessor = typeRepository.resolveMappableType(col).resultSetAction(1)
+      val accessor = typeRepository.resolveMappableType(col).read(1)
       assertThat(accessor.toString()).isEqualTo("getString(1)")
     }
 
@@ -1235,21 +1235,21 @@ class ColumnTypeMappingTest {
       // Postgres rejects setString() for json exactly as it does for jsonb: the parameter arrives as
       // character varying and there is no implicit cast to json.
       val col = column("payload", type = "json")
-      val setter = typeRepository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("payload"))
+      val setter = typeRepository.resolveMappableType(col).bind(index(1), CodeBlock.of("payload"))
       assertThat(setter.toString()).isEqualTo("setObject(1, payload, java.sql.Types.OTHER)")
     }
 
     @Test
     fun `nullable json writes via setObject with Types OTHER`() {
       val col = column("payload", type = "json", notNull = false)
-      val setter = typeRepository.resolveMappableType(col).statementAction(index(2), CodeBlock.of("payload"))
+      val setter = typeRepository.resolveMappableType(col).bind(index(2), CodeBlock.of("payload"))
       assertThat(setter.toString()).isEqualTo("setObject(2, payload, java.sql.Types.OTHER)")
     }
 
     @Test
     fun `json reads via getString`() {
       val col = column("payload", type = "json", notNull = false)
-      val accessor = typeRepository.resolveMappableType(col).resultSetAction(1)
+      val accessor = typeRepository.resolveMappableType(col).read(1)
       assertThat(accessor.toString()).isEqualTo("getString(1)")
     }
 
@@ -1312,7 +1312,7 @@ class ColumnTypeMappingTest {
     @MethodSource("transactionIdentifierTypes")
     fun `reads via getString`(typeName: String) {
       val col = column("value", type = typeName)
-      val accessor = typeRepository.resolveMappableType(col).resultSetAction(1)
+      val accessor = typeRepository.resolveMappableType(col).read(1)
       assertThat(accessor.toString()).isEqualTo("getString(1)")
     }
 
@@ -1320,7 +1320,7 @@ class ColumnTypeMappingTest {
     @MethodSource("transactionIdentifierTypes")
     fun `writes via setObject with Types OTHER`(typeName: String) {
       val col = column("value", type = typeName)
-      val setter = typeRepository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("value"))
+      val setter = typeRepository.resolveMappableType(col).bind(index(1), CodeBlock.of("value"))
       assertThat(setter.toString()).isEqualTo("setObject(1, value, java.sql.Types.OTHER)")
     }
   }
@@ -1384,7 +1384,7 @@ class ColumnTypeMappingTest {
     fun `non-null enum array reads each element through mapElements and the adapter`() {
       val repository = TypeRepository("test", enumCatalog)
       val col = column("moods", type = "mood", isArray = true)
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       assertThat(accessor.toString())
         .isEqualTo("getArray(1).norm.mapElements { getString(2)?.let { moodAdapter.decode(it) } }")
     }
@@ -1393,50 +1393,50 @@ class ColumnTypeMappingTest {
     fun `nullable enum array uses safe call before mapElements`() {
       val repository = TypeRepository("test", enumCatalog)
       val col = column("moods", type = "mood", isArray = true, notNull = false)
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       assertThat(accessor.toString())
         .isEqualTo("getArray(1)?.norm.mapElements { getString(2)?.let { moodAdapter.decode(it) } }")
     }
 
     @Test
-    fun `enum array statementAction delegates to encodeToSqlArray runtime helper`() {
+    fun `enum array bind delegates to encodeToSqlArray runtime helper`() {
       val repository = TypeRepository("test", enumCatalog)
       val col = column("moods", type = "mood", isArray = true)
-      val setter = repository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("moods"))
+      val setter = repository.resolveMappableType(col).bind(index(1), CodeBlock.of("moods"))
       assertThat(setter.toString()).contains("norm.encodeToSqlArray(connection, \"mood\", moodAdapter)")
     }
 
     @Test
-    fun `non-null enum resultSetAction uses adapter decode`() {
+    fun `non-null enum read uses adapter decode`() {
       val repository = TypeRepository("test", enumCatalog)
       val col = column("current_mood", type = "mood")
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       assertThat(accessor.toString()).isEqualTo("moodAdapter.decode(getString(1))")
     }
 
     @Test
-    fun `nullable enum resultSetAction uses safe call with adapter`() {
+    fun `nullable enum read uses safe call with adapter`() {
       val repository = TypeRepository("test", enumCatalog)
       val col = column("previous_mood", type = "mood", notNull = false)
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       assertThat(accessor.toString()).isEqualTo("getString(1)?.let { moodAdapter.decode(it) }")
     }
 
     @Test
-    fun `non-null enum statementAction uses setObject with Types OTHER for Postgres enum coercion`() {
+    fun `non-null enum bind uses setObject with Types OTHER for Postgres enum coercion`() {
       val repository = TypeRepository("test", enumCatalog)
       val col = column("current_mood", type = "mood")
-      val action = repository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("current_mood"))
+      val action = repository.resolveMappableType(col).bind(index(1), CodeBlock.of("current_mood"))
       // setObject(..., Types.OTHER) is required for Postgres enum columns — setString() is rejected
       // because the JDBC driver cannot implicitly coerce VARCHAR to a custom enum type.
       assertThat(action.toString()).isEqualTo("setObject(1, moodAdapter.encode(current_mood), java.sql.Types.OTHER)")
     }
 
     @Test
-    fun `nullable enum statementAction uses setNull with Types OTHER fallback`() {
+    fun `nullable enum bind uses setNull with Types OTHER fallback`() {
       val repository = TypeRepository("test", enumCatalog)
       val col = column("previous_mood", type = "mood", notNull = false)
-      val action = repository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("previous_mood"))
+      val action = repository.resolveMappableType(col).bind(index(1), CodeBlock.of("previous_mood"))
       assertThat(action.toString()).contains("moodAdapter.encode(")
       assertThat(action.toString()).contains("setNull(1, java.sql.Types.OTHER)")
     }
@@ -1543,7 +1543,7 @@ class ColumnTypeMappingTest {
     fun `text domain array re-types its elements to text before mapElements`() {
       val repository = TypeRepository("test", domainCatalog)
       val col = column("emails", type = "email", isArray = true)
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       assertThat(accessor.toString()).isEqualTo(
         "getArray(1).norm.withElementType(this.statement.connection, \"text\")" +
           ".norm.mapElements { getString(2)?.let { emailAdapter.decode(it) } }",
@@ -1554,7 +1554,7 @@ class ColumnTypeMappingTest {
     fun `integer domain array re-types its elements to int4 before mapElements`() {
       val repository = TypeRepository("test", domainCatalog)
       val col = column("scores", type = "positive_integer", isArray = true)
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       assertThat(accessor.toString()).isEqualTo(
         "getArray(1).norm.withElementType(this.statement.connection, \"int4\")" +
           ".norm.mapElements { getInt(2).takeUnless { wasNull() }?.let { positiveIntegerAdapter.decode(it) } }",
@@ -1565,7 +1565,7 @@ class ColumnTypeMappingTest {
     fun `nullable domain array uses safe calls through withElementType and mapElements`() {
       val repository = TypeRepository("test", domainCatalog)
       val col = column("emails", type = "email", isArray = true, notNull = false)
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       assertThat(accessor.toString()).isEqualTo(
         "getArray(1)?.norm.withElementType(this.statement.connection, \"text\")" +
           "?.norm.mapElements { getString(2)?.let { emailAdapter.decode(it) } }",
@@ -1603,9 +1603,9 @@ class ColumnTypeMappingTest {
 
       assertThat(repository.resolveColumnType(col).isNullable).isFalse()
       assertThat(repository.resolveColumnType(col)).isEqualTo(ClassName("test", "IntSet"))
-      assertThat(mappable.resultSetAction(1).toString())
+      assertThat(mappable.read(1).toString())
         .isEqualTo("intSetAdapter.decode(getArray(1).norm.mapElements { getInt(2).takeUnless { wasNull() } })")
-      assertThat(mappable.statementAction(index(1), CodeBlock.of("tag_ids")).toString())
+      assertThat(mappable.bind(index(1), CodeBlock.of("tag_ids")).toString())
         .isEqualTo("setArray(1, intSetAdapter.encode(tag_ids).norm.toSqlArray(connection, \"int4\"))")
     }
 
@@ -1619,10 +1619,10 @@ class ColumnTypeMappingTest {
 
       assertThat(repository.resolveColumnType(col).isNullable).isTrue()
       assertThat(repository.resolveColumnType(col)).isEqualTo(ClassName("test", "IntSet").copy(nullable = true))
-      assertThat(mappable.resultSetAction(1).toString()).isEqualTo(
+      assertThat(mappable.read(1).toString()).isEqualTo(
         "getArray(1)?.norm.mapElements { getInt(2).takeUnless { wasNull() } }?.let { intSetAdapter.decode(it) }",
       )
-      assertThat(mappable.statementAction(index(1), CodeBlock.of("tag_ids")).toString()).isEqualTo(
+      assertThat(mappable.bind(index(1), CodeBlock.of("tag_ids")).toString()).isEqualTo(
         "tag_ids?.let { setArray(1, intSetAdapter.encode(it).norm.toSqlArray(connection, \"int4\")) } " +
           "?: setNull(1, java.sql.Types.ARRAY)",
       )
@@ -1637,9 +1637,9 @@ class ColumnTypeMappingTest {
       val mappable = repository.resolveMappableType(col)
 
       assertThat(repository.resolveColumnType(col)).isEqualTo(ClassName("test", "IdSet"))
-      assertThat(mappable.resultSetAction(1).toString())
+      assertThat(mappable.read(1).toString())
         .isEqualTo("idSetAdapter.decode(getArray(1).norm.mapElements { getLong(2).takeUnless { wasNull() } })")
-      assertThat(mappable.statementAction(index(1), CodeBlock.of("ids")).toString())
+      assertThat(mappable.bind(index(1), CodeBlock.of("ids")).toString())
         .isEqualTo("setArray(1, idSetAdapter.encode(ids).norm.toSqlArray(connection, \"oid\"))")
     }
 
@@ -1692,68 +1692,68 @@ class ColumnTypeMappingTest {
     }
 
     @Test
-    fun `non-null TEXT domain resultSetAction uses adapter decode with getString`() {
+    fun `non-null TEXT domain read uses adapter decode with getString`() {
       val repository = TypeRepository("test", domainCatalog)
       val col = column("email", type = "email")
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       assertThat(accessor.toString()).isEqualTo("emailAdapter.decode(getString(1))")
     }
 
     @Test
-    fun `nullable TEXT domain resultSetAction uses safe call with adapter`() {
+    fun `nullable TEXT domain read uses safe call with adapter`() {
       val repository = TypeRepository("test", domainCatalog)
       val col = column("email", type = "email", notNull = false)
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       assertThat(accessor.toString()).isEqualTo("getString(1)?.let { emailAdapter.decode(it) }")
     }
 
     @Test
-    fun `non-null INTEGER domain resultSetAction uses adapter decode with getInt`() {
+    fun `non-null INTEGER domain read uses adapter decode with getInt`() {
       val repository = TypeRepository("test", domainCatalog)
       val col = column("age", type = "positive_integer")
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       assertThat(accessor.toString()).isEqualTo("positiveIntegerAdapter.decode(getInt(1))")
     }
 
     @Test
-    fun `nullable INTEGER domain resultSetAction uses wasNull check`() {
+    fun `nullable INTEGER domain read uses wasNull check`() {
       val repository = TypeRepository("test", domainCatalog)
       val col = column("age", type = "positive_integer", notNull = false)
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       assertThat(accessor.toString())
         .isEqualTo("getInt(1).takeUnless { wasNull() }?.let { positiveIntegerAdapter.decode(it) }")
     }
 
     @Test
-    fun `non-null TEXT domain statementAction uses adapter encode with setString`() {
+    fun `non-null TEXT domain bind uses adapter encode with setString`() {
       val repository = TypeRepository("test", domainCatalog)
       val col = column("email", type = "email")
-      val action = repository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("email"))
+      val action = repository.resolveMappableType(col).bind(index(1), CodeBlock.of("email"))
       assertThat(action.toString()).isEqualTo("setString(1, emailAdapter.encode(email))")
     }
 
     @Test
-    fun `nullable TEXT domain statementAction uses setNull fallback`() {
+    fun `nullable TEXT domain bind uses setNull fallback`() {
       val repository = TypeRepository("test", domainCatalog)
       val col = column("email", type = "email", notNull = false)
-      val action = repository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("email"))
+      val action = repository.resolveMappableType(col).bind(index(1), CodeBlock.of("email"))
       assertThat(action.toString()).contains("emailAdapter.encode(")
       assertThat(action.toString()).contains("setNull(1,")
     }
 
     @Test
-    fun `non-null INTEGER domain statementAction uses adapter encode with setInt`() {
+    fun `non-null INTEGER domain bind uses adapter encode with setInt`() {
       val repository = TypeRepository("test", domainCatalog)
       val col = column("age", type = "positive_integer")
-      val action = repository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("age"))
+      val action = repository.resolveMappableType(col).bind(index(1), CodeBlock.of("age"))
       assertThat(action.toString()).isEqualTo("setInt(1, positiveIntegerAdapter.encode(age))")
     }
 
     @Test
-    fun `nullable INTEGER domain statementAction uses setNull fallback`() {
+    fun `nullable INTEGER domain bind uses setNull fallback`() {
       val repository = TypeRepository("test", domainCatalog)
       val col = column("age", type = "positive_integer", notNull = false)
-      val action = repository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("age"))
+      val action = repository.resolveMappableType(col).bind(index(1), CodeBlock.of("age"))
       assertThat(action.toString()).contains("positiveIntegerAdapter.encode(")
       assertThat(action.toString()).contains("setNull(1,")
     }
@@ -1780,23 +1780,23 @@ class ColumnTypeMappingTest {
     }
 
     @Test
-    fun `nullable SMALLINT domain resultSetAction uses wasNull check`() {
+    fun `nullable SMALLINT domain read uses wasNull check`() {
       val domain = Domain(name = "small_count", baseType = "int2")
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("count", type = "small_count", notNull = false)
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       assertThat(accessor.toString())
         .isEqualTo("getShort(1).takeUnless { wasNull() }?.let { smallCountAdapter.decode(it) }")
     }
 
     @Test
-    fun `non-null SMALLINT domain statementAction uses setShort`() {
+    fun `non-null SMALLINT domain bind uses setShort`() {
       val domain = Domain(name = "small_count", baseType = "int2")
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("count", type = "small_count")
-      val action = repository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("count"))
+      val action = repository.resolveMappableType(col).bind(index(1), CodeBlock.of("count"))
       assertThat(action.toString()).isEqualTo("setShort(1, smallCountAdapter.encode(count))")
     }
 
@@ -1808,7 +1808,7 @@ class ColumnTypeMappingTest {
       val col = column("payload", type = "json_doc")
 
       assertThat(repository.resolveColumnType(col)).isEqualTo(ClassName("test", "JsonDoc"))
-      val action = repository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("payload"))
+      val action = repository.resolveMappableType(col).bind(index(1), CodeBlock.of("payload"))
       assertThat(action.toString())
         .isEqualTo("setObject(1, jsonDocAdapter.encode(payload), java.sql.Types.OTHER)")
     }
@@ -1819,7 +1819,7 @@ class ColumnTypeMappingTest {
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("payload", type = "json_doc", notNull = false)
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       assertThat(accessor.toString()).isEqualTo("getString(1)?.let { jsonDocAdapter.decode(it) }")
     }
 
@@ -1834,23 +1834,23 @@ class ColumnTypeMappingTest {
     }
 
     @Test
-    fun `nullable BIGINT domain resultSetAction uses wasNull check`() {
+    fun `nullable BIGINT domain read uses wasNull check`() {
       val domain = Domain(name = "big_count", baseType = "int8")
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("count", type = "big_count", notNull = false)
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       assertThat(accessor.toString())
         .isEqualTo("getLong(1).takeUnless { wasNull() }?.let { bigCountAdapter.decode(it) }")
     }
 
     @Test
-    fun `non-null BIGINT domain statementAction uses setLong`() {
+    fun `non-null BIGINT domain bind uses setLong`() {
       val domain = Domain(name = "big_count", baseType = "int8")
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("count", type = "big_count")
-      val action = repository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("count"))
+      val action = repository.resolveMappableType(col).bind(index(1), CodeBlock.of("count"))
       assertThat(action.toString()).isEqualTo("setLong(1, bigCountAdapter.encode(count))")
     }
 
@@ -1865,23 +1865,23 @@ class ColumnTypeMappingTest {
     }
 
     @Test
-    fun `nullable FLOAT domain resultSetAction uses wasNull check`() {
+    fun `nullable FLOAT domain read uses wasNull check`() {
       val domain = Domain(name = "latitude", baseType = "float4")
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("lat", type = "latitude", notNull = false)
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       assertThat(accessor.toString())
         .isEqualTo("getFloat(1).takeUnless { wasNull() }?.let { latitudeAdapter.decode(it) }")
     }
 
     @Test
-    fun `nullable FLOAT domain statementAction uses setNull with REAL`() {
+    fun `nullable FLOAT domain bind uses setNull with REAL`() {
       val domain = Domain(name = "latitude", baseType = "float4")
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("lat", type = "latitude", notNull = false)
-      val action = repository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("lat"))
+      val action = repository.resolveMappableType(col).bind(index(1), CodeBlock.of("lat"))
       assertThat(action.toString()).contains("setFloat(")
       assertThat(action.toString()).contains("Types.REAL")
     }
@@ -1897,23 +1897,23 @@ class ColumnTypeMappingTest {
     }
 
     @Test
-    fun `nullable DOUBLE domain resultSetAction uses wasNull check`() {
+    fun `nullable DOUBLE domain read uses wasNull check`() {
       val domain = Domain(name = "longitude", baseType = "float8")
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("lng", type = "longitude", notNull = false)
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       assertThat(accessor.toString())
         .isEqualTo("getDouble(1).takeUnless { wasNull() }?.let { longitudeAdapter.decode(it) }")
     }
 
     @Test
-    fun `nullable DOUBLE domain statementAction uses setNull with DOUBLE`() {
+    fun `nullable DOUBLE domain bind uses setNull with DOUBLE`() {
       val domain = Domain(name = "longitude", baseType = "float8")
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("lng", type = "longitude", notNull = false)
-      val action = repository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("lng"))
+      val action = repository.resolveMappableType(col).bind(index(1), CodeBlock.of("lng"))
       assertThat(action.toString()).contains("setDouble(")
       assertThat(action.toString()).contains("Types.DOUBLE")
     }
@@ -1929,23 +1929,23 @@ class ColumnTypeMappingTest {
     }
 
     @Test
-    fun `nullable BOOLEAN domain resultSetAction uses wasNull check`() {
+    fun `nullable BOOLEAN domain read uses wasNull check`() {
       val domain = Domain(name = "active_flag", baseType = "bool")
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("active", type = "active_flag", notNull = false)
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       assertThat(accessor.toString())
         .isEqualTo("getBoolean(1).takeUnless { wasNull() }?.let { activeFlagAdapter.decode(it) }")
     }
 
     @Test
-    fun `nullable BOOLEAN domain statementAction uses setNull with BOOLEAN`() {
+    fun `nullable BOOLEAN domain bind uses setNull with BOOLEAN`() {
       val domain = Domain(name = "active_flag", baseType = "bool")
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("active", type = "active_flag", notNull = false)
-      val action = repository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("active"))
+      val action = repository.resolveMappableType(col).bind(index(1), CodeBlock.of("active"))
       assertThat(action.toString()).contains("setBoolean(")
       assertThat(action.toString()).contains("Types.BOOLEAN")
     }
@@ -1961,24 +1961,24 @@ class ColumnTypeMappingTest {
     }
 
     @Test
-    fun `nullable NUMERIC domain resultSetAction uses safe call without wasNull`() {
+    fun `nullable NUMERIC domain read uses safe call without wasNull`() {
       val domain = Domain(name = "currency_amount", baseType = "numeric")
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("amount", type = "currency_amount", notNull = false)
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       // numeric is non-primitive, so it uses ?.let
       assertThat(accessor.toString())
         .isEqualTo("getBigDecimal(1)?.let { currencyAmountAdapter.decode(it) }")
     }
 
     @Test
-    fun `nullable NUMERIC domain statementAction uses setNull with NUMERIC`() {
+    fun `nullable NUMERIC domain bind uses setNull with NUMERIC`() {
       val domain = Domain(name = "currency_amount", baseType = "numeric")
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("amount", type = "currency_amount", notNull = false)
-      val action = repository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("amount"))
+      val action = repository.resolveMappableType(col).bind(index(1), CodeBlock.of("amount"))
       assertThat(action.toString()).contains("setBigDecimal(")
       assertThat(action.toString()).contains("Types.NUMERIC")
     }
@@ -1989,7 +1989,7 @@ class ColumnTypeMappingTest {
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("name", type = "username")
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       assertThat(accessor.toString()).isEqualTo("usernameAdapter.decode(getString(1))")
     }
 
@@ -1999,7 +1999,7 @@ class ColumnTypeMappingTest {
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("code", type = "country_code")
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       assertThat(accessor.toString()).isEqualTo("countryCodeAdapter.decode(getString(1))")
     }
   }
@@ -2025,87 +2025,87 @@ class ColumnTypeMappingTest {
     }
 
     @Test
-    fun `non-null DATE domain resultSetAction uses the class-qualified getObject overload`() {
+    fun `non-null DATE domain read uses the class-qualified getObject overload`() {
       val domain = Domain(name = "preferred_date", baseType = "date")
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("day", type = "preferred_date")
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       assertThat(accessor.toString())
         .isEqualTo("preferredDateAdapter.decode(getObject(1, java.time.LocalDate::class.java))")
     }
 
     @Test
-    fun `nullable DATE domain resultSetAction uses a safe call, not a wasNull check`() {
+    fun `nullable DATE domain read uses a safe call, not a wasNull check`() {
       val domain = Domain(name = "preferred_date", baseType = "date")
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("day", type = "preferred_date", notNull = false)
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       assertThat(accessor.toString())
         .isEqualTo("getObject(1, java.time.LocalDate::class.java)?.let { preferredDateAdapter.decode(it) }")
     }
 
     @Test
-    fun `non-null DATE domain statementAction uses plain setObject`() {
+    fun `non-null DATE domain bind uses plain setObject`() {
       val domain = Domain(name = "preferred_date", baseType = "date")
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("day", type = "preferred_date")
-      val action = repository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("day"))
+      val action = repository.resolveMappableType(col).bind(index(1), CodeBlock.of("day"))
       assertThat(action.toString()).isEqualTo("setObject(1, preferredDateAdapter.encode(day))")
     }
 
     @Test
-    fun `nullable DATE domain statementAction uses setNull with DATE`() {
+    fun `nullable DATE domain bind uses setNull with DATE`() {
       val domain = Domain(name = "preferred_date", baseType = "date")
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("day", type = "preferred_date", notNull = false)
-      val action = repository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("day"))
+      val action = repository.resolveMappableType(col).bind(index(1), CodeBlock.of("day"))
       assertThat(action.toString()).contains("setObject(1, preferredDateAdapter.encode(it))")
       assertThat(action.toString()).contains("setNull(1, java.sql.Types.DATE)")
     }
 
     @Test
-    fun `TIME domain resultSetAction uses the class-qualified getObject overload`() {
+    fun `TIME domain read uses the class-qualified getObject overload`() {
       val domain = Domain(name = "opening_time", baseType = "time")
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("start", type = "opening_time")
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       assertThat(accessor.toString())
         .isEqualTo("openingTimeAdapter.decode(getObject(1, java.time.LocalTime::class.java))")
     }
 
     @Test
-    fun `TIMETZ domain resultSetAction uses the class-qualified getObject overload`() {
+    fun `TIMETZ domain read uses the class-qualified getObject overload`() {
       val domain = Domain(name = "meeting_time_tz", baseType = "timetz")
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("start", type = "meeting_time_tz")
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       assertThat(accessor.toString())
         .isEqualTo("meetingTimeTzAdapter.decode(getObject(1, java.time.OffsetTime::class.java))")
     }
 
     @Test
-    fun `nullable TIMETZ domain statementAction uses setNull with TIME_WITH_TIMEZONE`() {
+    fun `nullable TIMETZ domain bind uses setNull with TIME_WITH_TIMEZONE`() {
       val domain = Domain(name = "meeting_time_tz", baseType = "timetz")
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("start", type = "meeting_time_tz", notNull = false)
-      val action = repository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("start"))
+      val action = repository.resolveMappableType(col).bind(index(1), CodeBlock.of("start"))
       assertThat(action.toString()).contains("setNull(1, java.sql.Types.TIME_WITH_TIMEZONE)")
     }
 
     @Test
-    fun `TIMESTAMP domain resultSetAction uses the class-qualified getObject overload`() {
+    fun `TIMESTAMP domain read uses the class-qualified getObject overload`() {
       val domain = Domain(name = "created_at_local", baseType = "timestamp")
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("created", type = "created_at_local")
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       assertThat(accessor.toString())
         .isEqualTo("createdAtLocalAdapter.decode(getObject(1, java.time.LocalDateTime::class.java))")
     }
@@ -2121,47 +2121,47 @@ class ColumnTypeMappingTest {
     }
 
     @Test
-    fun `non-null TIMESTAMPTZ domain resultSetAction reads OffsetDateTime and converts to Instant`() {
+    fun `non-null TIMESTAMPTZ domain read reads OffsetDateTime and converts to Instant`() {
       val domain = Domain(name = "occurred_at", baseType = "timestamptz")
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("moment", type = "occurred_at")
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       assertThat(accessor.toString())
         .isEqualTo("occurredAtAdapter.decode(getObject(1, java.time.OffsetDateTime::class.java).toInstant())")
     }
 
     @Test
-    fun `nullable TIMESTAMPTZ domain resultSetAction chains safe calls through toInstant`() {
+    fun `nullable TIMESTAMPTZ domain read chains safe calls through toInstant`() {
       val domain = Domain(name = "occurred_at", baseType = "timestamptz")
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("moment", type = "occurred_at", notNull = false)
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       assertThat(accessor.toString()).isEqualTo(
         "getObject(1, java.time.OffsetDateTime::class.java)?.toInstant()?.let { occurredAtAdapter.decode(it) }",
       )
     }
 
     @Test
-    fun `non-null TIMESTAMPTZ domain statementAction converts the encoded Instant back to OffsetDateTime`() {
+    fun `non-null TIMESTAMPTZ domain bind converts the encoded Instant back to OffsetDateTime`() {
       val domain = Domain(name = "occurred_at", baseType = "timestamptz")
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("moment", type = "occurred_at")
-      val action = repository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("moment"))
+      val action = repository.resolveMappableType(col).bind(index(1), CodeBlock.of("moment"))
       assertThat(action.toString()).isEqualTo(
         "setObject(1, java.time.OffsetDateTime.ofInstant(occurredAtAdapter.encode(moment), java.time.ZoneOffset.UTC))",
       )
     }
 
     @Test
-    fun `nullable TIMESTAMPTZ domain statementAction uses setNull with TIMESTAMP_WITH_TIMEZONE`() {
+    fun `nullable TIMESTAMPTZ domain bind uses setNull with TIMESTAMP_WITH_TIMEZONE`() {
       val domain = Domain(name = "occurred_at", baseType = "timestamptz")
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("moment", type = "occurred_at", notNull = false)
-      val action = repository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("moment"))
+      val action = repository.resolveMappableType(col).bind(index(1), CodeBlock.of("moment"))
       assertThat(action.toString())
         .contains("java.time.OffsetDateTime.ofInstant(occurredAtAdapter.encode(it), java.time.ZoneOffset.UTC)")
       assertThat(action.toString()).contains("setNull(1, java.sql.Types.TIMESTAMP_WITH_TIMEZONE)")
@@ -2178,7 +2178,7 @@ class ColumnTypeMappingTest {
     }
 
     @Test
-    fun `non-null UUID domain resultSetAction uses the class-qualified getObject overload`() {
+    fun `non-null UUID domain read uses the class-qualified getObject overload`() {
       // java.sql.ResultSet.getObject(int) is declared to return Object, so a bare getObject(index)
       // call is statically Any in Kotlin — it will not compile as an argument to
       // ColumnAdapter<ExternalId, UUID>.decode, even though pgjdbc's plain getObject(int) does
@@ -2188,41 +2188,41 @@ class ColumnTypeMappingTest {
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("id", type = "external_id")
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       assertThat(accessor.toString())
         .isEqualTo("externalIdAdapter.decode(getObject(1, java.util.UUID::class.java))")
     }
 
     @Test
-    fun `nullable UUID domain resultSetAction uses a safe call through the class-qualified getObject`() {
+    fun `nullable UUID domain read uses a safe call through the class-qualified getObject`() {
       val domain = Domain(name = "external_id", baseType = "uuid")
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("id", type = "external_id", notNull = false)
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       assertThat(accessor.toString())
         .isEqualTo("getObject(1, java.util.UUID::class.java)?.let { externalIdAdapter.decode(it) }")
     }
 
     @Test
-    fun `non-null UUID domain statementAction uses plain setObject`() {
+    fun `non-null UUID domain bind uses plain setObject`() {
       // pgjdbc's setObject(int, Object) dispatches on UUID directly (verified against pgjdbc's
       // PgPreparedStatement.setObject), so no Types hint is needed for the non-null case.
       val domain = Domain(name = "external_id", baseType = "uuid")
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("id", type = "external_id")
-      val action = repository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("id"))
+      val action = repository.resolveMappableType(col).bind(index(1), CodeBlock.of("id"))
       assertThat(action.toString()).isEqualTo("setObject(1, externalIdAdapter.encode(id))")
     }
 
     @Test
-    fun `nullable UUID domain statementAction uses setNull with OTHER`() {
+    fun `nullable UUID domain bind uses setNull with OTHER`() {
       val domain = Domain(name = "external_id", baseType = "uuid")
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("id", type = "external_id", notNull = false)
-      val action = repository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("id"))
+      val action = repository.resolveMappableType(col).bind(index(1), CodeBlock.of("id"))
       assertThat(action.toString()).contains("setObject(1, externalIdAdapter.encode(it))")
       assertThat(action.toString()).contains("setNull(1, java.sql.Types.OTHER)")
     }
@@ -2238,32 +2238,32 @@ class ColumnTypeMappingTest {
     }
 
     @Test
-    fun `non-null BYTEA domain resultSetAction uses getBytes`() {
+    fun `non-null BYTEA domain read uses getBytes`() {
       val domain = Domain(name = "thumbnail", baseType = "bytea")
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("data", type = "thumbnail")
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       assertThat(accessor.toString()).isEqualTo("thumbnailAdapter.decode(getBytes(1))")
     }
 
     @Test
-    fun `non-null BYTEA domain statementAction uses setBytes`() {
+    fun `non-null BYTEA domain bind uses setBytes`() {
       val domain = Domain(name = "thumbnail", baseType = "bytea")
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("data", type = "thumbnail")
-      val action = repository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("data"))
+      val action = repository.resolveMappableType(col).bind(index(1), CodeBlock.of("data"))
       assertThat(action.toString()).isEqualTo("setBytes(1, thumbnailAdapter.encode(data))")
     }
 
     @Test
-    fun `nullable BYTEA domain statementAction uses setNull with BINARY`() {
+    fun `nullable BYTEA domain bind uses setNull with BINARY`() {
       val domain = Domain(name = "thumbnail", baseType = "bytea")
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("data", type = "thumbnail", notNull = false)
-      val action = repository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("data"))
+      val action = repository.resolveMappableType(col).bind(index(1), CodeBlock.of("data"))
       assertThat(action.toString()).contains("setBytes(1, thumbnailAdapter.encode(it))")
       assertThat(action.toString()).contains("setNull(1, java.sql.Types.BINARY)")
     }
@@ -2279,32 +2279,32 @@ class ColumnTypeMappingTest {
     }
 
     @Test
-    fun `non-null OID domain resultSetAction uses getBlob`() {
+    fun `non-null OID domain read uses getBlob`() {
       val domain = Domain(name = "large_object_ref", baseType = "oid")
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("ref", type = "large_object_ref")
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       assertThat(accessor.toString()).isEqualTo("largeObjectRefAdapter.decode(getBlob(1))")
     }
 
     @Test
-    fun `non-null OID domain statementAction uses setBlob`() {
+    fun `non-null OID domain bind uses setBlob`() {
       val domain = Domain(name = "large_object_ref", baseType = "oid")
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("ref", type = "large_object_ref")
-      val action = repository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("ref"))
+      val action = repository.resolveMappableType(col).bind(index(1), CodeBlock.of("ref"))
       assertThat(action.toString()).isEqualTo("setBlob(1, largeObjectRefAdapter.encode(ref))")
     }
 
     @Test
-    fun `nullable OID domain statementAction uses setNull with BLOB`() {
+    fun `nullable OID domain bind uses setNull with BLOB`() {
       val domain = Domain(name = "large_object_ref", baseType = "oid")
       val catalog = Catalog(schemas = listOf(Schema(name = "public", domains = listOf(domain))))
       val repository = TypeRepository("test", catalog)
       val col = column("ref", type = "large_object_ref", notNull = false)
-      val action = repository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("ref"))
+      val action = repository.resolveMappableType(col).bind(index(1), CodeBlock.of("ref"))
       assertThat(action.toString()).contains("setBlob(1, largeObjectRefAdapter.encode(it))")
       assertThat(action.toString()).contains("setNull(1, java.sql.Types.BLOB)")
     }
@@ -2552,7 +2552,7 @@ class ColumnTypeMappingTest {
   }
 
   /**
-   * Pins the exact shape [ScalarSqlMappable.statementAction] renders for a nullable plain column
+   * Pins the exact shape [ScalarSqlMappable.bind] renders for a nullable plain column
    * of each of the five [WireCodec] kinds. Golden-file invariance alone would not catch a regression here — a
    * scenario compiling successfully says nothing about which exact `wasNull()`/`setNull` fallback
    * ran, only that some shape did.
@@ -2563,35 +2563,35 @@ class ColumnTypeMappingTest {
     @Test
     fun `PrimitiveCodec nullable write uses the norm set extension`() {
       val codec = resolveWireCodec("int4", false)!!
-      val action = ScalarSqlMappable(codec, notNull = false).statementAction(index(1), CodeBlock.of("value"))
+      val action = ScalarSqlMappable(codec, notNull = false).bind(index(1), CodeBlock.of("value"))
       assertThat(action.toString()).isEqualTo("norm.setInt(1, value)")
     }
 
     @Test
     fun `ObjectGetterCodec nullable write uses the plain setter`() {
       val codec = resolveWireCodec("text", false)!!
-      val action = ScalarSqlMappable(codec, notNull = false).statementAction(index(1), CodeBlock.of("value"))
+      val action = ScalarSqlMappable(codec, notNull = false).bind(index(1), CodeBlock.of("value"))
       assertThat(action.toString()).isEqualTo("setString(1, value)")
     }
 
     @Test
     fun `ClassHintedObjectCodec nullable write uses the plain setObject`() {
       val codec = resolveWireCodec("uuid", false)!!
-      val action = ScalarSqlMappable(codec, notNull = false).statementAction(index(1), CodeBlock.of("value"))
+      val action = ScalarSqlMappable(codec, notNull = false).bind(index(1), CodeBlock.of("value"))
       assertThat(action.toString()).isEqualTo("setObject(1, value)")
     }
 
     @Test
     fun `TypesOtherCodec nullable write uses setObject with Types OTHER`() {
       val codec = resolveWireCodec("jsonb", false)!!
-      val action = ScalarSqlMappable(codec, notNull = false).statementAction(index(1), CodeBlock.of("value"))
+      val action = ScalarSqlMappable(codec, notNull = false).bind(index(1), CodeBlock.of("value"))
       assertThat(action.toString()).isEqualTo("setObject(1, value, java.sql.Types.OTHER)")
     }
 
     @Test
     fun `InstantViaOffsetDateTimeCodec nullable write uses the safe-call setNull fallback`() {
       val codec = resolveWireCodec("timestamptz", false)!!
-      val action = ScalarSqlMappable(codec, notNull = false).statementAction(index(1), CodeBlock.of("value"))
+      val action = ScalarSqlMappable(codec, notNull = false).bind(index(1), CodeBlock.of("value"))
       assertThat(action.toString()).isEqualTo(
         "value?.let { setObject(1, java.time.OffsetDateTime.ofInstant(it, java.time.ZoneOffset.UTC)) } " +
           "?: setNull(1, java.sql.Types.TIMESTAMP_WITH_TIMEZONE)",
@@ -2783,46 +2783,46 @@ class ColumnTypeMappingTest {
     }
 
     @Test
-    fun `non-null type override uses adapter decode in resultSetAction`() {
+    fun `non-null type override uses adapter decode in read`() {
       val mappings = listOf(
         TypeMapping.ByType("jsonb", "com.example.JsonData", "com.example.JsonDataAdapter"),
       )
       val repository = TypeRepository("test", Catalog(), mappings)
       val col = column("metadata", type = "jsonb")
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       assertThat(accessor.toString()).isEqualTo("jsonbAdapter.decode(getString(1))")
     }
 
     @Test
-    fun `nullable type override uses safe call in resultSetAction`() {
+    fun `nullable type override uses safe call in read`() {
       val mappings = listOf(
         TypeMapping.ByType("jsonb", "com.example.JsonData", "com.example.JsonDataAdapter"),
       )
       val repository = TypeRepository("test", Catalog(), mappings)
       val col = column("metadata", type = "jsonb", notNull = false)
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       assertThat(accessor.toString()).isEqualTo("getString(1)?.let { jsonbAdapter.decode(it) }")
     }
 
     @Test
-    fun `non-null type override uses setObject with Types OTHER in statementAction`() {
+    fun `non-null type override uses setObject with Types OTHER in bind`() {
       val mappings = listOf(
         TypeMapping.ByType("jsonb", "com.example.JsonData", "com.example.JsonDataAdapter"),
       )
       val repository = TypeRepository("test", Catalog(), mappings)
       val col = column("metadata", type = "jsonb")
-      val action = repository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("metadata"))
+      val action = repository.resolveMappableType(col).bind(index(1), CodeBlock.of("metadata"))
       assertThat(action.toString()).isEqualTo("setObject(1, jsonbAdapter.encode(metadata), java.sql.Types.OTHER)")
     }
 
     @Test
-    fun `nullable type override uses setNull fallback in statementAction`() {
+    fun `nullable type override uses setNull fallback in bind`() {
       val mappings = listOf(
         TypeMapping.ByType("jsonb", "com.example.JsonData", "com.example.JsonDataAdapter"),
       )
       val repository = TypeRepository("test", Catalog(), mappings)
       val col = column("metadata", type = "jsonb", notNull = false)
-      val action = repository.resolveMappableType(col).statementAction(index(1), CodeBlock.of("metadata"))
+      val action = repository.resolveMappableType(col).bind(index(1), CodeBlock.of("metadata"))
       assertThat(action.toString()).contains("jsonbAdapter.encode(")
       assertThat(action.toString()).contains("setNull(1,")
     }
@@ -2835,7 +2835,7 @@ class ColumnTypeMappingTest {
       )
       val repository = TypeRepository("test", catalog, mappings)
       val col = column("current_mood", type = "mood")
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       // Enums use getString/setString — the override should use the same wire type
       assertThat(accessor.toString()).isEqualTo("moodAdapter.decode(getString(1))")
     }
@@ -2854,7 +2854,7 @@ class ColumnTypeMappingTest {
       )
       val repository = TypeRepository("test", catalog, mappings)
       val col = column("age", type = "positive_integer")
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       // Domain base type is int4 → getInt
       assertThat(accessor.toString()).isEqualTo("positiveIntegerAdapter.decode(getInt(1))")
     }
@@ -2866,7 +2866,7 @@ class ColumnTypeMappingTest {
       )
       val repository = TypeRepository("test", Catalog(), mappings)
       val col = column("holidays", type = "date", isArray = true)
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       assertThat(accessor.toString()).isEqualTo(
         "getArray(1).norm.mapElements { getObject(2, java.time.LocalDate::class.java)" +
           "?.let { dateAdapter.decode(it) } }",
@@ -2880,7 +2880,7 @@ class ColumnTypeMappingTest {
       )
       val repository = TypeRepository("test", Catalog(), mappings)
       val col = column("moments", type = "timestamptz", isArray = true, notNull = false)
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       assertThat(accessor.toString()).isEqualTo(
         "getArray(1)?.norm.mapElements { getObject(2, java.time.OffsetDateTime::class.java)?.toInstant()" +
           "?.let { timestamptzAdapter.decode(it) } }",
@@ -2894,7 +2894,7 @@ class ColumnTypeMappingTest {
       )
       val repository = TypeRepository("test", Catalog(), mappings)
       val col = column("days", type = "date", isArray = true, table = Identifier(name = "events"))
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       assertThat(accessor.toString()).isEqualTo(
         "getArray(1).norm.mapElements { getObject(2, java.time.LocalDate::class.java)" +
           "?.let { eventsDaysAdapter.decode(it) } }",
@@ -2909,7 +2909,7 @@ class ColumnTypeMappingTest {
       )
       val repository = TypeRepository("test", catalog, mappings)
       val col = column("ages", type = "positive_integer", isArray = true)
-      val accessor = repository.resolveMappableType(col).resultSetAction(1)
+      val accessor = repository.resolveMappableType(col).read(1)
       assertThat(accessor.toString()).isEqualTo(
         "getArray(1).norm.withElementType(this.statement.connection, \"int4\")" +
           ".norm.mapElements { getInt(2).takeUnless { wasNull() }?.let { positiveIntegerAdapter.decode(it) } }",
@@ -3085,6 +3085,6 @@ class ColumnTypeMappingTest {
     }
   }
 
-  /** A fixed JDBC bind position rendered as a [CodeBlock], for [SqlMappable.statementAction] and [WireCodec.write]. */
+  /** A fixed JDBC bind position rendered as a [CodeBlock], for [SqlMappable.bind] and [WireCodec.write]. */
   private fun index(position: Int): CodeBlock = CodeBlock.of("%L", position)
 }

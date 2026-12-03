@@ -19,6 +19,15 @@ import java.time.ZoneOffset
 private const val ELEMENT_VALUE_COLUMN_INDEX = 2
 
 /**
+ * Renders `value?.let { <write(it)> } ?: <writeNull>`, binding SQL `NULL` when [value] is `null` at runtime.
+ */
+private fun nullSafeWrite(
+  value: CodeBlock,
+  write: (nonNullValue: CodeBlock) -> CodeBlock,
+  writeNull: CodeBlock,
+): CodeBlock = CodeBlock.of("%L?.let { %L } ?: %L", value, write(CodeBlock.of("it")), writeNull)
+
+/**
  * Data type that can be mapped between Java and SQL using JDBC.
  */
 internal interface SqlMappable {
@@ -38,13 +47,13 @@ internal interface SqlMappable {
    * implementations below render `index` twice, so callers must pass a side-effect-free expression -- a literal or a
    * `val` reference, never a mutating expression like `i++`.
    */
-  val statementAction: (index: CodeBlock, parameterName: CodeBlock) -> CodeBlock
+  fun bind(index: CodeBlock, value: CodeBlock): CodeBlock
 
   /**
    * Receiver action to call on a [ResultSet][java.sql.ResultSet] when mapping the data from SQL
    * to Java.
    */
-  val resultSetAction: (index: Int) -> CodeBlock
+  fun read(index: Int): CodeBlock
 }
 
 /**
@@ -71,7 +80,7 @@ internal interface WireCodec {
    * Writes a non-null [value] at [index].
    *
    * `index` is a [CodeBlock] (a literal or a side-effect-free `val` reference) — see
-   * [SqlMappable.statementAction]'s KDoc for why.
+   * [SqlMappable.bind]'s KDoc for why.
    */
   fun write(index: CodeBlock, value: CodeBlock): CodeBlock
 
@@ -79,7 +88,7 @@ internal interface WireCodec {
    * Writes SQL `NULL` at [index].
    *
    * `index` is a [CodeBlock] (a literal or a side-effect-free `val` reference) — see
-   * [SqlMappable.statementAction]'s KDoc for why.
+   * [SqlMappable.bind]'s KDoc for why.
    */
   fun writeNull(index: CodeBlock): CodeBlock
 
@@ -249,7 +258,7 @@ internal object InstantViaOffsetDateTimeCodec : WireCodec {
     CodeBlock.of("setNull(%L, %T.TIMESTAMP_WITH_TIMEZONE)", index, Types::class)
 
   override fun writeNullable(index: CodeBlock, value: CodeBlock): CodeBlock =
-    CodeBlock.of("%L?.let { %L } ?: %L", value, write(index, CodeBlock.of("it")), writeNull(index))
+    nullSafeWrite(value, { write(index, it) }, writeNull(index))
 }
 
 /**
@@ -288,7 +297,7 @@ internal class ArrayWireCodec(private val elementCodec: WireCodec, private val p
   override fun writeNull(index: CodeBlock): CodeBlock = CodeBlock.of("setNull(%L, %T.ARRAY)", index, Types::class)
 
   override fun writeNullable(index: CodeBlock, value: CodeBlock): CodeBlock =
-    CodeBlock.of("%L?.let { %L } ?: %L", value, write(index, CodeBlock.of("it")), writeNull(index))
+    nullSafeWrite(value, { write(index, it) }, writeNull(index))
 }
 
 /**
@@ -303,13 +312,10 @@ internal class ScalarSqlMappable(private val codec: WireCodec, private val notNu
   override val typeName: TypeName
     get() = codec.kotlinType.copy(nullable = !notNull)
 
-  override val statementAction: (index: CodeBlock, parameterName: CodeBlock) -> CodeBlock
-    get() = { index, parameterName ->
-      if (notNull) codec.write(index, parameterName) else codec.writeNullable(index, parameterName)
-    }
+  override fun bind(index: CodeBlock, value: CodeBlock): CodeBlock =
+    if (notNull) codec.write(index, value) else codec.writeNullable(index, value)
 
-  override val resultSetAction: (index: Int) -> CodeBlock
-    get() = { index -> codec.read(index, !notNull) }
+  override fun read(index: Int): CodeBlock = codec.read(index, !notNull)
 }
 
 /**
@@ -341,28 +347,17 @@ internal class AdaptedTypeSqlMappable(
   override val typeName: TypeName
     get() = applicationTypeName
 
-  override val statementAction: (index: CodeBlock, parameterName: CodeBlock) -> CodeBlock
-    get() = if (notNull) {
-      { index, parameterName -> codec.write(index, encode(parameterName)) }
-    } else {
-      { index, parameterName ->
-        CodeBlock.of(
-          "%L?.let { %L } ?: %L",
-          parameterName,
-          codec.write(index, encode(CodeBlock.of("it"))),
-          codec.writeNull(index),
-        )
-      }
-    }
+  override fun bind(index: CodeBlock, value: CodeBlock): CodeBlock = if (notNull) {
+    codec.write(index, encode(value))
+  } else {
+    nullSafeWrite(value, { codec.write(index, encode(it)) }, codec.writeNull(index))
+  }
 
-  override val resultSetAction: (index: Int) -> CodeBlock
-    get() = if (notNull) {
-      { index -> CodeBlock.of("%N.decode(%L)", adapterPropertyName, codec.read(index, false)) }
-    } else {
-      { index ->
-        CodeBlock.of("%L?.let { %N.decode(it) }", codec.read(index, true), adapterPropertyName)
-      }
-    }
+  override fun read(index: Int): CodeBlock = if (notNull) {
+    CodeBlock.of("%N.decode(%L)", adapterPropertyName, codec.read(index, false))
+  } else {
+    CodeBlock.of("%L?.let { %N.decode(it) }", codec.read(index, true), adapterPropertyName)
+  }
 
   /**
    * The encoded, wire-ready form of [valueExpression] (an already-non-null Kotlin value of
@@ -413,47 +408,34 @@ internal class AdaptedArrayTypeSqlMappable(
   override val typeName: TypeName
     get() = ARRAY.parameterizedBy(applicationTypeName.copy(nullable = true))
 
-  override val statementAction: (index: CodeBlock, parameterName: CodeBlock) -> CodeBlock
-    get() = if (columnNotNull) {
-      { index, parameterName ->
-        CodeBlock.of(
-          "setArray(%L, %L.%M(connection, %S, %N))",
-          index,
-          parameterName,
-          encodeToSqlArrayMember,
-          postgresTypeName,
-          adapterPropertyName,
-        )
-      }
-    } else {
-      { index, parameterName ->
-        CodeBlock.of(
-          "%L?.let { setArray(%L, it.%M(connection, %S, %N)) } ?: setNull(%L, %T.ARRAY)",
-          parameterName,
-          index,
-          encodeToSqlArrayMember,
-          postgresTypeName,
-          adapterPropertyName,
-          index,
-          Types::class,
-        )
-      }
-    }
+  override fun bind(index: CodeBlock, value: CodeBlock): CodeBlock = if (columnNotNull) {
+    setArray(index, value)
+  } else {
+    nullSafeWrite(value, { setArray(index, it) }, CodeBlock.of("setNull(%L, %T.ARRAY)", index, Types::class))
+  }
 
-  override val resultSetAction: (index: Int) -> CodeBlock
-    get() = { index ->
-      val call = if (columnNotNull) "." else "?."
-      val read = CodeBlock.builder().add("getArray(%L)", index)
-      if (domainBaseTypeName != null) {
-        read.add("%L%M(this.statement.connection, %S)", call, withElementTypeMember, domainBaseTypeName)
-      }
-      read.add(
-        "%L%M { %L?.let { %N.decode(it) } }",
-        call,
-        mapElementsMember,
-        elementCodec.read(ELEMENT_VALUE_COLUMN_INDEX, true),
-        adapterPropertyName,
-      )
-      read.build()
+  override fun read(index: Int): CodeBlock {
+    val call = if (columnNotNull) "." else "?."
+    val read = CodeBlock.builder().add("getArray(%L)", index)
+    if (domainBaseTypeName != null) {
+      read.add("%L%M(this.statement.connection, %S)", call, withElementTypeMember, domainBaseTypeName)
     }
+    read.add(
+      "%L%M { %L?.let { %N.decode(it) } }",
+      call,
+      mapElementsMember,
+      elementCodec.read(ELEMENT_VALUE_COLUMN_INDEX, true),
+      adapterPropertyName,
+    )
+    return read.build()
+  }
+
+  private fun setArray(index: CodeBlock, value: CodeBlock): CodeBlock = CodeBlock.of(
+    "setArray(%L, %L.%M(connection, %S, %N))",
+    index,
+    value,
+    encodeToSqlArrayMember,
+    postgresTypeName,
+    adapterPropertyName,
+  )
 }

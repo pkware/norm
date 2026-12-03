@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test
 
 /**
  * A CRUD-synthesized INSERT's overridable-default column bind position must
- * be computed into an immutable `val` before [SqlMappable.statementAction] renders it. The nullable-array
+ * be computed into an immutable `val` before [SqlMappable.bind] renders it. The nullable-array
  * and adapted-type implementations (SqlMappable.kt) render the `index` argument TWICE in their bind
  * expression, so a mutating expression passed as `index` (e.g. a bare `nextParameterIndex++`) would
  * double-increment and silently bind the wrong JDBC position. The `author` scenario table
