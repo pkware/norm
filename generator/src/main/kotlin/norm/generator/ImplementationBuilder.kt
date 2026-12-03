@@ -6,7 +6,6 @@ import com.squareup.kotlinpoet.FunSpec
 import com.squareup.kotlinpoet.INT
 import com.squareup.kotlinpoet.INT_ARRAY
 import com.squareup.kotlinpoet.KModifier
-import com.squareup.kotlinpoet.MemberName
 import com.squareup.kotlinpoet.ParameterizedTypeName.Companion.parameterizedBy
 import com.squareup.kotlinpoet.TypeSpec
 import com.squareup.kotlinpoet.TypeVariableName
@@ -200,52 +199,14 @@ private fun FunSpec.Builder.buildExec(statement: SqlStatement) {
 /**
  * Builds a batch execution function for the given statement.
  *
- * Every `executeBatch()` result is captured into `results`, including intermediate flushes. Both `:exec` and
- * `:execrows` batch overloads return an `IntArray` with one entry per element of `stream`, so discarding an
- * intermediate flush drops entries from the returned array. When the element count is a nonzero exact multiple
- * of `batchSize` it leaves `results` empty altogether, because the trailing partial batch never runs.
+ * Both `:exec` and `:execrows` batch overloads return an `IntArray` with one entry per element of `stream`.
+ * Batching and result combination happen in [NormDriver.executeBatch].
  */
 private fun buildBatch(statement: SqlStatement): FunSpec = batchFunction(statement).apply {
   addModifiers(KModifier.OVERRIDE)
   addStatement("val sql = %S", statement.sql)
-  beginControlFlow("return driver.execute(sql) {")
-  addCode(
-    """
-      |var totalCount = 0
-      |var batchCount = 0
-      |val results = mutableListOf<IntArray>()
-      |
-    """.trimMargin(),
-  )
-  beginControlFlow("for (entry in stream) {")
+  beginControlFlow("return driver.executeBatch(sql, stream, batchSize) { entry ->")
   for (block in bindStatements(statement) { CodeBlock.of("%L(entry)", it) }) addStatement("%L", block)
-  addCode(
-    """
-      |addBatch()
-      |batchCount++
-      |if (batchCount == batchSize) {
-      |  results.add(executeBatch())
-      |  batchCount = 0
-      |  // Performance optimization to reduce register updates per loop iteration
-      |  totalCount += batchSize
-      |}
-      |
-    """.trimMargin(),
-  )
-  endControlFlow()
-
-  addCode(
-    """
-      |if (batchCount > 0) {
-      |  results.add(executeBatch())
-      |  totalCount += batchCount
-      |}
-      |%M(results, totalCount, batchSize)
-      |
-    """.trimMargin(),
-    PROCESS_EXEC_RESULTS,
-  )
-
   endControlFlow()
   returns(INT_ARRAY)
 }.build()
@@ -253,10 +214,8 @@ private fun buildBatch(statement: SqlStatement): FunSpec = batchFunction(stateme
 /**
  * Builds a batch-with-return function for the given synthesized INSERT statement.
  *
- * Uses [NormDriver.executeBatchWithGeneratedKeys] to prepare the statement with column names so that
- * [java.sql.PreparedStatement.getGeneratedKeys] is available after each `executeBatch()`. After each
- * flush (when `batchCount == batchSize`) and after the final partial batch, drains generated keys via
- * [readGeneratedKeys] into an accumulating `List<T>`.
+ * Calls [NormDriver.executeBatchReturning], which prepares the statement with column names and reads the generated
+ * keys of each flush through the `rowReader` local.
  */
 private fun buildBatchWithReturn(statement: SqlStatement, batchSql: String): FunSpec =
   batchWithReturnFunction(statement).apply {
@@ -292,21 +251,9 @@ private fun buildBatchWithReturn(statement: SqlStatement, batchSql: String): Fun
       }
     }
 
-    beginControlFlow("return driver.executeBatchWithGeneratedKeys(sql, columnNames) {")
+    addRowReader(statement.resultRowShape.requireMapped(statement.command))
 
-    val resultRow = statement.resultRowShape.requireMapped(statement.command)
-    addRowReader(resultRow)
-
-    addCode(
-      """
-      |val results = mutableListOf<%T>()
-      |var batchCount = 0
-      |
-      """.trimMargin(),
-      resultRow.mapperReturnType,
-    )
-
-    beginControlFlow("for (entry in stream) {")
+    beginControlFlow("return driver.executeBatchReturning(sql, columnNames, stream, batchSize, rowReader) { entry ->")
     for (block in requiredBindStatements(statement) { CodeBlock.of("%L(entry)", it) }) addStatement("%L", block)
     val optionalBindings = optionalBindings(statement)
     for (parameterIndex in statement.optionalParameterIndices) {
@@ -318,41 +265,10 @@ private fun buildBatchWithReturn(statement: SqlStatement, batchSql: String): Fun
         value = CodeBlock.of("%N!!(entry)", statement.getParameterName(parameterIndex)),
       )
     }
-    addCode(
-      """
-      |addBatch()
-      |batchCount++
-      |if (batchCount == batchSize) {
-      |  executeBatch()
-      |  generatedKeys.use { %M(it, rowReader, results) }
-      |  batchCount = 0
-      |}
-      |
-      """.trimMargin(),
-      READ_GENERATED_KEYS,
-    )
-    endControlFlow()
-
-    addCode(
-      """
-      |if (batchCount > 0) {
-      |  executeBatch()
-      |  generatedKeys.use { %M(it, rowReader, results) }
-      |}
-      |results
-      |
-      """.trimMargin(),
-      READ_GENERATED_KEYS,
-    )
-
     endControlFlow()
   }.build()
 
 private val MANY_PROCESSOR = ClassName(RUNTIME_PACKAGE, "ManyProcessor")
-
-private val PROCESS_EXEC_RESULTS = MemberName(RUNTIME_PACKAGE, "combineExecBatchResults")
-
-private val READ_GENERATED_KEYS = MemberName(RUNTIME_PACKAGE, "readGeneratedKeys")
 
 /**
  * Produces a [CodeBlock] per JDBC bind position that sets the parameter on the [PreparedStatement].

@@ -28,7 +28,6 @@ import norm.Many
 import norm.ManyProcessor
 import norm.NormDriver
 import norm.RealTransactable
-import norm.combineExecBatchResults
 import norm.encodeToSqlArray
 import norm.mapElements
 import norm.withElementType
@@ -944,30 +943,12 @@ public class PostgresQueries(
         |INSERT INTO users (email, age, zip_code, current_mood, previous_mood)
         |VALUES (?, ?, ?, ?, ?)
         """.trimMargin()
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        setString(1, emailAdapter.encode(email(entry)))
-        age(entry)?.let { setInt(2, positiveIntegerAdapter.encode(it)) } ?: setNull(2, Types.INTEGER)
-        zip_code(entry)?.let { setString(3, usPostalCodeAdapter.encode(it)) } ?: setNull(3, Types.VARCHAR)
-        setObject(4, moodAdapter.encode(current_mood(entry)), Types.OTHER)
-        previous_mood(entry)?.let { setObject(5, moodAdapter.encode(it), Types.OTHER) } ?: setNull(5, Types.OTHER)
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      setString(1, emailAdapter.encode(email(entry)))
+      age(entry)?.let { setInt(2, positiveIntegerAdapter.encode(it)) } ?: setNull(2, Types.INTEGER)
+      zip_code(entry)?.let { setString(3, usPostalCodeAdapter.encode(it)) } ?: setNull(3, Types.VARCHAR)
+      setObject(4, moodAdapter.encode(current_mood(entry)), Types.OTHER)
+      previous_mood(entry)?.let { setObject(5, moodAdapter.encode(it), Types.OTHER) } ?: setNull(5, Types.OTHER)
     }
   }
 
@@ -1012,29 +993,11 @@ public class PostgresQueries(
         |  zip_code = coalesce(?, users.zip_code)
         |WHERE id = ?
         """.trimMargin()
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        email(entry)?.let { setString(1, emailAdapter.encode(it)) } ?: setNull(1, Types.VARCHAR)
-        age(entry)?.let { setInt(2, positiveIntegerAdapter.encode(it)) } ?: setNull(2, Types.INTEGER)
-        zipCode(entry)?.let { setString(3, usPostalCodeAdapter.encode(it)) } ?: setNull(3, Types.VARCHAR)
-        setInt(4, id(entry))
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      email(entry)?.let { setString(1, emailAdapter.encode(it)) } ?: setNull(1, Types.VARCHAR)
+      age(entry)?.let { setInt(2, positiveIntegerAdapter.encode(it)) } ?: setNull(2, Types.INTEGER)
+      zipCode(entry)?.let { setString(3, usPostalCodeAdapter.encode(it)) } ?: setNull(3, Types.VARCHAR)
+      setInt(4, id(entry))
     }
   }
 
@@ -1074,28 +1037,10 @@ public class PostgresQueries(
         |  previous_mood = ?
         |WHERE id = ?
         """.trimMargin()
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        setObject(1, moodAdapter.encode(current_mood(entry)), Types.OTHER)
-        previous_mood(entry)?.let { setObject(2, moodAdapter.encode(it), Types.OTHER) } ?: setNull(2, Types.OTHER)
-        setInt(3, id(entry))
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      setObject(1, moodAdapter.encode(current_mood(entry)), Types.OTHER)
+      previous_mood(entry)?.let { setObject(2, moodAdapter.encode(it), Types.OTHER) } ?: setNull(2, Types.OTHER)
+      setInt(3, id(entry))
     }
   }
 
@@ -1135,28 +1080,10 @@ public class PostgresQueries(
         |  scores = ?
         |WHERE id = ?
         """.trimMargin()
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        past_moods(entry)?.let { setArray(1, it.encodeToSqlArray(connection, "mood", moodAdapter)) } ?: setNull(1, Types.ARRAY)
-        scores(entry)?.let { setArray(2, it.encodeToSqlArray(connection, "positive_integer", positiveIntegerAdapter)) } ?: setNull(2, Types.ARRAY)
-        setInt(3, id(entry))
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      past_moods(entry)?.let { setArray(1, it.encodeToSqlArray(connection, "mood", moodAdapter)) } ?: setNull(1, Types.ARRAY)
+      scores(entry)?.let { setArray(2, it.encodeToSqlArray(connection, "positive_integer", positiveIntegerAdapter)) } ?: setNull(2, Types.ARRAY)
+      setInt(3, id(entry))
     }
   }
 }

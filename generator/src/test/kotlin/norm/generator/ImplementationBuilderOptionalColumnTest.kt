@@ -49,7 +49,7 @@ class ImplementationBuilderOptionalColumnTest {
   }
 
   @Test
-  fun `batch insert computes a nullable array column's bind index once per call, into a val, before the row loop`() {
+  fun `batch insert computes a nullable array column's bind index once per call, into a val, before the driver call`() {
     val statement = createStatement(
       sql = "INSERT INTO t (name, tags) VALUES (?, ?) RETURNING id",
       cmd = Command.ONE,
@@ -68,8 +68,8 @@ class ImplementationBuilderOptionalColumnTest {
     builder.addSqlStatementImplementationMethod(statement)
     val body = builder.build().funSpecs.joinToString("\n") { it.body.toString() }
 
-    // The index is computed once per batch call (outside the `for (entry in stream)` loop), from
-    // whether the extractor argument is `null` -- not per row.
+    // The index is a val declared before the `executeBatchReturning` call and derived from whether the
+    // extractor argument is `null`.
     assertThat(body).contains("val tagsIndex: kotlin.Int? = if (tags != null)")
     assertThat(body).contains("setArray(tagsIndex")
     assertThat(body).contains("setNull(tagsIndex")

@@ -33,7 +33,6 @@ import norm.ManyProcessor
 import norm.NormDriver
 import norm.Query
 import norm.RealTransactable
-import norm.combineExecBatchResults
 import norm.mapElements
 import norm.setInt
 import norm.toSqlArray
@@ -506,26 +505,8 @@ public class PostgresQueries(
     batchSize: Int,
   ): IntArray {
     val sql = "INSERT INTO type(string_type) VALUES (?)"
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        setString(1, string_type(entry))
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      setString(1, string_type(entry))
     }
   }
 
@@ -546,27 +527,9 @@ public class PostgresQueries(
     batchSize: Int,
   ): IntArray {
     val sql = "INSERT INTO type(string_type, int_type) VALUES (?, ?)"
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        setString(1, string_type(entry))
-        setInt(2, int_type(entry))
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      setString(1, string_type(entry))
+      setInt(2, int_type(entry))
     }
   }
 
@@ -585,26 +548,8 @@ public class PostgresQueries(
     batchSize: Int,
   ): IntArray {
     val sql = "UPDATE type SET string_type = ? WHERE string_type IS NOT NULL"
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        setString(1, string_type(entry))
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      setString(1, string_type(entry))
     }
   }
 
@@ -629,26 +574,8 @@ public class PostgresQueries(
     batchSize: Int,
   ): IntArray {
     val sql = "DELETE FROM type WHERE serial_type = ?"
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        setInt(1, serial_type(entry))
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      setInt(1, serial_type(entry))
     }
   }
 
@@ -676,27 +603,9 @@ public class PostgresQueries(
     batchSize: Int,
   ): IntArray {
     val sql = "CALL update_string_type(?, ?)"
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        setInt(1, p_id(entry))
-        setString(2, p_new_value(entry))
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      setInt(1, p_id(entry))
+      setString(2, p_new_value(entry))
     }
   }
 
@@ -1154,28 +1063,10 @@ public class PostgresQueries(
     batchSize: Int,
   ): IntArray {
     val sql = "UPDATE type SET string_type = ?, text_type = ? WHERE serial_type = ?"
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        setString(1, string_type(entry))
-        setString(2, string_type(entry))
-        setInt(3, serial_type(entry))
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      setString(1, string_type(entry))
+      setString(2, string_type(entry))
+      setInt(3, serial_type(entry))
     }
   }
 
@@ -1756,27 +1647,9 @@ public class PostgresQueries(
     batchSize: Int,
   ): IntArray {
     val sql = "UPDATE type SET jsonb_type = ? WHERE string_type = ?"
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        setObject(1, jsonb_type(entry), Types.OTHER)
-        setString(2, string_type(entry))
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      setObject(1, jsonb_type(entry), Types.OTHER)
+      setString(2, string_type(entry))
     }
   }
 
@@ -1797,27 +1670,9 @@ public class PostgresQueries(
     batchSize: Int,
   ): IntArray {
     val sql = "UPDATE type SET json_type = ? WHERE string_type = ?"
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        setObject(1, json_type(entry), Types.OTHER)
-        setString(2, string_type(entry))
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      setObject(1, json_type(entry), Types.OTHER)
+      setString(2, string_type(entry))
     }
   }
 
@@ -1864,30 +1719,12 @@ public class PostgresQueries(
         |  text_array_notnull_type = ?
         |WHERE string_type = ?
         """.trimMargin()
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        int_array_type(entry)?.let { setArray(1, it.toSqlArray(connection, "int4")) } ?: setNull(1, Types.ARRAY)
-        setArray(2, int_array_notnull_type(entry).toSqlArray(connection, "int4"))
-        text_array_type(entry)?.let { setArray(3, it.toSqlArray(connection, "text")) } ?: setNull(3, Types.ARRAY)
-        setArray(4, text_array_notnull_type(entry).toSqlArray(connection, "text"))
-        setString(5, string_type(entry))
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      int_array_type(entry)?.let { setArray(1, it.toSqlArray(connection, "int4")) } ?: setNull(1, Types.ARRAY)
+      setArray(2, int_array_notnull_type(entry).toSqlArray(connection, "int4"))
+      text_array_type(entry)?.let { setArray(3, it.toSqlArray(connection, "text")) } ?: setNull(3, Types.ARRAY)
+      setArray(4, text_array_notnull_type(entry).toSqlArray(connection, "text"))
+      setString(5, string_type(entry))
     }
   }
 
@@ -1964,36 +1801,18 @@ public class PostgresQueries(
         |  numeric_array_notnull_type = ?
         |WHERE string_type = ?
         """.trimMargin()
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        int2_array_type(entry)?.let { setArray(1, it.toSqlArray(connection, "int2")) } ?: setNull(1, Types.ARRAY)
-        setArray(2, int2_array_notnull_type(entry).toSqlArray(connection, "int2"))
-        int8_array_type(entry)?.let { setArray(3, it.toSqlArray(connection, "int8")) } ?: setNull(3, Types.ARRAY)
-        setArray(4, int8_array_notnull_type(entry).toSqlArray(connection, "int8"))
-        float4_array_type(entry)?.let { setArray(5, it.toSqlArray(connection, "float4")) } ?: setNull(5, Types.ARRAY)
-        setArray(6, float4_array_notnull_type(entry).toSqlArray(connection, "float4"))
-        float8_array_type(entry)?.let { setArray(7, it.toSqlArray(connection, "float8")) } ?: setNull(7, Types.ARRAY)
-        setArray(8, float8_array_notnull_type(entry).toSqlArray(connection, "float8"))
-        numeric_array_type(entry)?.let { setArray(9, it.toSqlArray(connection, "numeric")) } ?: setNull(9, Types.ARRAY)
-        setArray(10, numeric_array_notnull_type(entry).toSqlArray(connection, "numeric"))
-        setString(11, string_type(entry))
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      int2_array_type(entry)?.let { setArray(1, it.toSqlArray(connection, "int2")) } ?: setNull(1, Types.ARRAY)
+      setArray(2, int2_array_notnull_type(entry).toSqlArray(connection, "int2"))
+      int8_array_type(entry)?.let { setArray(3, it.toSqlArray(connection, "int8")) } ?: setNull(3, Types.ARRAY)
+      setArray(4, int8_array_notnull_type(entry).toSqlArray(connection, "int8"))
+      float4_array_type(entry)?.let { setArray(5, it.toSqlArray(connection, "float4")) } ?: setNull(5, Types.ARRAY)
+      setArray(6, float4_array_notnull_type(entry).toSqlArray(connection, "float4"))
+      float8_array_type(entry)?.let { setArray(7, it.toSqlArray(connection, "float8")) } ?: setNull(7, Types.ARRAY)
+      setArray(8, float8_array_notnull_type(entry).toSqlArray(connection, "float8"))
+      numeric_array_type(entry)?.let { setArray(9, it.toSqlArray(connection, "numeric")) } ?: setNull(9, Types.ARRAY)
+      setArray(10, numeric_array_notnull_type(entry).toSqlArray(connection, "numeric"))
+      setString(11, string_type(entry))
     }
   }
 
@@ -2070,36 +1889,18 @@ public class PostgresQueries(
         |  timestamptz_array_notnull_type = ?
         |WHERE string_type = ?
         """.trimMargin()
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        date_array_type(entry)?.let { setArray(1, it.toSqlArray(connection, "date")) } ?: setNull(1, Types.ARRAY)
-        setArray(2, date_array_notnull_type(entry).toSqlArray(connection, "date"))
-        time_array_type(entry)?.let { setArray(3, it.toSqlArray(connection, "time")) } ?: setNull(3, Types.ARRAY)
-        setArray(4, time_array_notnull_type(entry).toSqlArray(connection, "time"))
-        timetz_array_type(entry)?.let { setArray(5, it.toSqlArray(connection, "timetz")) } ?: setNull(5, Types.ARRAY)
-        setArray(6, timetz_array_notnull_type(entry).toSqlArray(connection, "timetz"))
-        timestamp_array_type(entry)?.let { setArray(7, it.toSqlArray(connection, "timestamp")) } ?: setNull(7, Types.ARRAY)
-        setArray(8, timestamp_array_notnull_type(entry).toSqlArray(connection, "timestamp"))
-        timestamptz_array_type(entry)?.let { setArray(9, it.toSqlArray(connection, "timestamptz")) } ?: setNull(9, Types.ARRAY)
-        setArray(10, timestamptz_array_notnull_type(entry).toSqlArray(connection, "timestamptz"))
-        setString(11, string_type(entry))
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      date_array_type(entry)?.let { setArray(1, it.toSqlArray(connection, "date")) } ?: setNull(1, Types.ARRAY)
+      setArray(2, date_array_notnull_type(entry).toSqlArray(connection, "date"))
+      time_array_type(entry)?.let { setArray(3, it.toSqlArray(connection, "time")) } ?: setNull(3, Types.ARRAY)
+      setArray(4, time_array_notnull_type(entry).toSqlArray(connection, "time"))
+      timetz_array_type(entry)?.let { setArray(5, it.toSqlArray(connection, "timetz")) } ?: setNull(5, Types.ARRAY)
+      setArray(6, timetz_array_notnull_type(entry).toSqlArray(connection, "timetz"))
+      timestamp_array_type(entry)?.let { setArray(7, it.toSqlArray(connection, "timestamp")) } ?: setNull(7, Types.ARRAY)
+      setArray(8, timestamp_array_notnull_type(entry).toSqlArray(connection, "timestamp"))
+      timestamptz_array_type(entry)?.let { setArray(9, it.toSqlArray(connection, "timestamptz")) } ?: setNull(9, Types.ARRAY)
+      setArray(10, timestamptz_array_notnull_type(entry).toSqlArray(connection, "timestamptz"))
+      setString(11, string_type(entry))
     }
   }
 
@@ -2176,36 +1977,18 @@ public class PostgresQueries(
         |  uuid_array_notnull_type = ?
         |WHERE string_type = ?
         """.trimMargin()
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        bool_array_type(entry)?.let { setArray(1, it.toSqlArray(connection, "bool")) } ?: setNull(1, Types.ARRAY)
-        setArray(2, bool_array_notnull_type(entry).toSqlArray(connection, "bool"))
-        json_array_type(entry)?.let { setArray(3, it.toSqlArray(connection, "json")) } ?: setNull(3, Types.ARRAY)
-        setArray(4, json_array_notnull_type(entry).toSqlArray(connection, "json"))
-        jsonb_array_type(entry)?.let { setArray(5, it.toSqlArray(connection, "jsonb")) } ?: setNull(5, Types.ARRAY)
-        setArray(6, jsonb_array_notnull_type(entry).toSqlArray(connection, "jsonb"))
-        bytea_array_type(entry)?.let { setArray(7, it.toSqlArray(connection, "bytea")) } ?: setNull(7, Types.ARRAY)
-        setArray(8, bytea_array_notnull_type(entry).toSqlArray(connection, "bytea"))
-        uuid_array_type(entry)?.let { setArray(9, it.toSqlArray(connection, "uuid")) } ?: setNull(9, Types.ARRAY)
-        setArray(10, uuid_array_notnull_type(entry).toSqlArray(connection, "uuid"))
-        setString(11, string_type(entry))
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      bool_array_type(entry)?.let { setArray(1, it.toSqlArray(connection, "bool")) } ?: setNull(1, Types.ARRAY)
+      setArray(2, bool_array_notnull_type(entry).toSqlArray(connection, "bool"))
+      json_array_type(entry)?.let { setArray(3, it.toSqlArray(connection, "json")) } ?: setNull(3, Types.ARRAY)
+      setArray(4, json_array_notnull_type(entry).toSqlArray(connection, "json"))
+      jsonb_array_type(entry)?.let { setArray(5, it.toSqlArray(connection, "jsonb")) } ?: setNull(5, Types.ARRAY)
+      setArray(6, jsonb_array_notnull_type(entry).toSqlArray(connection, "jsonb"))
+      bytea_array_type(entry)?.let { setArray(7, it.toSqlArray(connection, "bytea")) } ?: setNull(7, Types.ARRAY)
+      setArray(8, bytea_array_notnull_type(entry).toSqlArray(connection, "bytea"))
+      uuid_array_type(entry)?.let { setArray(9, it.toSqlArray(connection, "uuid")) } ?: setNull(9, Types.ARRAY)
+      setArray(10, uuid_array_notnull_type(entry).toSqlArray(connection, "uuid"))
+      setString(11, string_type(entry))
     }
   }
 
@@ -2242,28 +2025,10 @@ public class PostgresQueries(
         |  oid_array_notnull_type = ?
         |WHERE string_type = ?
         """.trimMargin()
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        oid_array_type(entry)?.let { setArray(1, it.toSqlArray(connection, "oid")) } ?: setNull(1, Types.ARRAY)
-        setArray(2, oid_array_notnull_type(entry).toSqlArray(connection, "oid"))
-        setString(3, string_type(entry))
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      oid_array_type(entry)?.let { setArray(1, it.toSqlArray(connection, "oid")) } ?: setNull(1, Types.ARRAY)
+      setArray(2, oid_array_notnull_type(entry).toSqlArray(connection, "oid"))
+      setString(3, string_type(entry))
     }
   }
 
@@ -2349,34 +2114,16 @@ public class PostgresQueries(
         |  cid_notnull_type = ?
         |WHERE string_type = ?
         """.trimMargin()
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        setObject(1, xid_type(entry), Types.OTHER)
-        setObject(2, xid_notnull_type(entry), Types.OTHER)
-        setObject(3, xid8_type(entry), Types.OTHER)
-        setObject(4, xid8_notnull_type(entry), Types.OTHER)
-        setObject(5, tid_type(entry), Types.OTHER)
-        setObject(6, tid_notnull_type(entry), Types.OTHER)
-        setObject(7, cid_type(entry), Types.OTHER)
-        setObject(8, cid_notnull_type(entry), Types.OTHER)
-        setString(9, string_type(entry))
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      setObject(1, xid_type(entry), Types.OTHER)
+      setObject(2, xid_notnull_type(entry), Types.OTHER)
+      setObject(3, xid8_type(entry), Types.OTHER)
+      setObject(4, xid8_notnull_type(entry), Types.OTHER)
+      setObject(5, tid_type(entry), Types.OTHER)
+      setObject(6, tid_notnull_type(entry), Types.OTHER)
+      setObject(7, cid_type(entry), Types.OTHER)
+      setObject(8, cid_notnull_type(entry), Types.OTHER)
+      setString(9, string_type(entry))
     }
   }
 }

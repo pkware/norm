@@ -17,7 +17,6 @@ import norm.ColumnAdapter
 import norm.ConnectionProvider
 import norm.NormDriver
 import norm.RealTransactable
-import norm.combineExecBatchResults
 
 @Singleton
 @Requires(missingBeans = [Queries::class])
@@ -87,27 +86,9 @@ public class PostgresQueries(
     batchSize: Int,
   ): IntArray {
     val sql = "INSERT INTO author(name, email) VALUES (?, ?)"
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        setString(1, name(entry))
-        setString(2, email(entry))
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      setString(1, name(entry))
+      setString(2, email(entry))
     }
   }
 
@@ -161,29 +142,11 @@ public class PostgresQueries(
     batchSize: Int,
   ): IntArray {
     val sql = "INSERT INTO person (name, contact_email, current_mood, bio) VALUES (?, ?, ?, ?)"
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        setString(1, name(entry))
-        setString(2, emailAddressAdapter.encode(contact_email(entry)))
-        setObject(3, moodAdapter.encode(current_mood(entry)), Types.OTHER)
-        bio(entry)?.let { setObject(4, jsonbAdapter.encode(it), Types.OTHER) } ?: setNull(4, Types.OTHER)
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      setString(1, name(entry))
+      setString(2, emailAddressAdapter.encode(contact_email(entry)))
+      setObject(3, moodAdapter.encode(current_mood(entry)), Types.OTHER)
+      bio(entry)?.let { setObject(4, jsonbAdapter.encode(it), Types.OTHER) } ?: setNull(4, Types.OTHER)
     }
   }
 }

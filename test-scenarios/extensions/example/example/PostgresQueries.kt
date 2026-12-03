@@ -18,7 +18,6 @@ import norm.Many
 import norm.ManyProcessor
 import norm.NormDriver
 import norm.RealTransactable
-import norm.combineExecBatchResults
 
 public class PostgresQueries(
   connectionProvider: ConnectionProvider,
@@ -56,28 +55,10 @@ public class PostgresQueries(
         |INSERT INTO user_credentials (username, password_hash, nullable_password_hash)
         |VALUES (?, crypt(?, gen_salt('bf')), crypt(?, gen_salt('bf')))
         """.trimMargin()
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        setString(1, username(entry))
-        setString(2, crypt_param1(entry))
-        setString(3, crypt2_param1(entry))
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      setString(1, username(entry))
+      setString(2, crypt_param1(entry))
+      setString(3, crypt2_param1(entry))
     }
   }
 
@@ -163,28 +144,10 @@ public class PostgresQueries(
         |ON CONFLICT (user_id, setting_key)
         |DO UPDATE SET setting_value = EXCLUDED.setting_value
         """.trimMargin()
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        setInt(1, user_id(entry))
-        setString(2, setting_key(entry))
-        setString(3, setting_value(entry))
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      setInt(1, user_id(entry))
+      setString(2, setting_key(entry))
+      setString(3, setting_value(entry))
     }
   }
 
