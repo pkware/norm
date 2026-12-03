@@ -229,7 +229,7 @@ internal class SqlStatement(
       // The query returns a single column, so no wrapper is needed
       val column = queryResults.first()
       val columnType = typeRepository.resolveColumnType(column)
-      ReturnType.Scalar(columnType, typeRepository.resolveMappableType(column).resultSetAction(1), column.name)
+      ReturnType.Scalar(columnType, typeRepository.resolveMappableType(column).read(1), column.name)
     } else if (isSingleTableStarProjection) {
       // The query is a star projection (eg SELECT * ...). Return a model of the table.
       typeRepository.getTypeProjectionForTable(starProjectionTable!!)
