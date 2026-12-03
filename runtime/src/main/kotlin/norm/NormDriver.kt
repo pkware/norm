@@ -32,7 +32,7 @@ public class NormDriver(private val connectionProvider: ConnectionProvider) {
    * Each query obtains a new connection from the [dataSource] and closes it after the operation completes.
    * This constructor is appropriate for standalone use without a framework.
    */
-  public constructor(dataSource: DataSource) : this(ConnectionProvider(dataSource))
+  public constructor(dataSource: DataSource) : this(TransactionalConnectionProvider(dataSource))
 
   /**
    * Executes a SQL statement.

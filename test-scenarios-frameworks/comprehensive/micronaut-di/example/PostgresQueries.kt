@@ -8,27 +8,45 @@ import java.sql.SQLException
 import java.sql.Types
 import javax.sql.DataSource
 import kotlin.Any
+import kotlin.Boolean
+import kotlin.IllegalStateException
 import kotlin.Int
 import kotlin.IntArray
 import kotlin.String
+import kotlin.Unit
 import kotlin.collections.Iterable
 import kotlin.jvm.Throws
 import norm.ColumnAdapter
-import norm.ConnectionProvider
 import norm.NormDriver
-import norm.RealTransactable
+import norm.RollbackException
+import norm.TransactionScope
+import norm.TransactionalConnectionProvider
 
 @Singleton
 @Requires(missingBeans = [Queries::class])
 @Requires(beans = [DataSource::class])
 public class PostgresQueries(
-  connectionProvider: ConnectionProvider,
+  private val connectionProvider: TransactionalConnectionProvider,
   private val jsonbAdapter: ColumnAdapter<JsonData, String>,
   private val emailAddressAdapter: ColumnAdapter<EmailAddress, String> = EmailAddressAdapter(),
   private val moodAdapter: ColumnAdapter<Mood, String> = MoodAdapter(),
-) : RealTransactable(connectionProvider),
-    Queries {
+) : Queries {
   private val driver: NormDriver = NormDriver(connectionProvider)
+
+  @Throws(
+    SQLException::class,
+    IllegalStateException::class,
+  )
+  override fun transaction(readOnly: Boolean, body: TransactionScope.() -> Unit) {
+    connectionProvider.transaction(readOnly, body)
+  }
+
+  @Throws(
+    SQLException::class,
+    IllegalStateException::class,
+    RollbackException::class,
+  )
+  override fun <R> transactionWithResult(readOnly: Boolean, body: TransactionScope.() -> R): R = connectionProvider.transactionWithResult(readOnly, body)
 
   @Throws(SQLException::class)
   override fun <T : Any> getAuthor(id: Int, mapper: (

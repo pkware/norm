@@ -11,6 +11,8 @@ import java.sql.Types
 import java.time.LocalDate
 import kotlin.Any
 import kotlin.Array
+import kotlin.Boolean
+import kotlin.IllegalStateException
 import kotlin.Int
 import kotlin.IntArray
 import kotlin.String
@@ -18,17 +20,18 @@ import kotlin.Unit
 import kotlin.collections.Iterable
 import kotlin.jvm.Throws
 import norm.ColumnAdapter
-import norm.ConnectionProvider
 import norm.Many
 import norm.ManyProcessor
 import norm.NormDriver
-import norm.RealTransactable
+import norm.RollbackException
+import norm.TransactionScope
+import norm.TransactionalConnectionProvider
 import norm.encodeToSqlArray
 import norm.mapElements
 import norm.withElementType
 
 public class PostgresQueries(
-  connectionProvider: ConnectionProvider,
+  private val connectionProvider: TransactionalConnectionProvider,
   private val dateAdapter: ColumnAdapter<CalendarDate, LocalDate>,
   private val jsonAdapter: ColumnAdapter<JsonData, String>,
   private val jsonbAdapter: ColumnAdapter<JsonData, String>,
@@ -40,9 +43,23 @@ public class PostgresQueries(
   private val noteTextAdapter: ColumnAdapter<NoteText, String> = NoteTextAdapter(),
   private val positiveIntegerAdapter:
       ColumnAdapter<PositiveInteger, Int> = PositiveIntegerAdapter(),
-) : RealTransactable(connectionProvider),
-    Queries {
+) : Queries {
   private val driver: NormDriver = NormDriver(connectionProvider)
+
+  @Throws(
+    SQLException::class,
+    IllegalStateException::class,
+  )
+  override fun transaction(readOnly: Boolean, body: TransactionScope.() -> Unit) {
+    connectionProvider.transaction(readOnly, body)
+  }
+
+  @Throws(
+    SQLException::class,
+    IllegalStateException::class,
+    RollbackException::class,
+  )
+  override fun <R> transactionWithResult(readOnly: Boolean, body: TransactionScope.() -> R): R = connectionProvider.transactionWithResult(readOnly, body)
 
   @Throws(SQLException::class)
   override fun <T : Any> getUserById(id: Int, mapper: (

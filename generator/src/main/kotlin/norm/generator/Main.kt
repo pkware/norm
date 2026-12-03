@@ -1,17 +1,25 @@
 package norm.generator
 
+import com.squareup.kotlinpoet.AnnotationSpec
 import com.squareup.kotlinpoet.ClassName
 import com.squareup.kotlinpoet.FileSpec
 import com.squareup.kotlinpoet.FunSpec
 import com.squareup.kotlinpoet.KModifier
+import com.squareup.kotlinpoet.LambdaTypeName
 import com.squareup.kotlinpoet.ParameterSpec
 import com.squareup.kotlinpoet.PropertySpec
 import com.squareup.kotlinpoet.TypeName
 import com.squareup.kotlinpoet.TypeSpec
+import com.squareup.kotlinpoet.TypeVariableName
+import com.squareup.kotlinpoet.UNIT
 
 private val NORM_DRIVER = ClassName(RUNTIME_PACKAGE, "NormDriver")
 private val CONNECTION_PROVIDER = ClassName(RUNTIME_PACKAGE, "ConnectionProvider")
-private val REAL_TRANSACTABLE = ClassName(RUNTIME_PACKAGE, "RealTransactable")
+private val TRANSACTIONAL_CONNECTION_PROVIDER = ClassName(RUNTIME_PACKAGE, "TransactionalConnectionProvider")
+private val TRANSACTION_SCOPE = ClassName(RUNTIME_PACKAGE, "TransactionScope")
+private val ROLLBACK_EXCEPTION = ClassName(RUNTIME_PACKAGE, "RollbackException")
+private val SQL_EXCEPTION = ClassName("java.sql", "SQLException")
+private val ILLEGAL_STATE_EXCEPTION = ClassName("kotlin", "IllegalStateException")
 private val TRANSACTABLE = ClassName(RUNTIME_PACKAGE, "Transactable")
 
 /**
@@ -164,17 +172,22 @@ private fun generateQueryImplementation(
   frameworks: Set<Framework>,
   adapterParameters: List<AdapterParameter>,
 ): TypeSpec {
+  val managesTransactions = usesNormManagedTransactions(frameworks)
+  val connectionProviderType = if (managesTransactions) TRANSACTIONAL_CONNECTION_PROVIDER else CONNECTION_PROVIDER
   val constructorBuilder = FunSpec.constructorBuilder()
-    .addParameter("connectionProvider", CONNECTION_PROVIDER)
+    .addParameter("connectionProvider", connectionProviderType)
 
   val classBuilder = TypeSpec.classBuilder(implementationName)
     .addSuperinterface(interfaceType)
 
-  if (usesNormManagedTransactions(frameworks)) {
-    // Norm-managed transactions: the concrete PostgresQueries extends RealTransactable so callers can
-    // run transaction { } directly. Data-integration frameworks instead delegate to @Transactional.
-    classBuilder.superclass(REAL_TRANSACTABLE)
-    classBuilder.addSuperclassConstructorParameter("connectionProvider")
+  if (managesTransactions) {
+    classBuilder.addProperty(
+      PropertySpec.builder("connectionProvider", connectionProviderType, KModifier.PRIVATE)
+        .initializer("connectionProvider")
+        .build(),
+    )
+    classBuilder.addFunction(transactionOverride())
+    classBuilder.addFunction(transactionWithResultOverride())
   }
 
   for (param in adapterParameters) {
@@ -204,6 +217,31 @@ private fun generateQueryImplementation(
   return classBuilder.build()
 }
 
+private fun throwsAnnotation(vararg exceptions: ClassName): AnnotationSpec = AnnotationSpec.builder(Throws::class)
+  .apply { exceptions.forEach { addMember("%T::class", it) } }
+  .build()
+
+private fun transactionOverride(): FunSpec = FunSpec.builder("transaction")
+  .addModifiers(KModifier.OVERRIDE)
+  .addAnnotation(throwsAnnotation(SQL_EXCEPTION, ILLEGAL_STATE_EXCEPTION))
+  .addParameter("readOnly", Boolean::class)
+  .addParameter("body", LambdaTypeName.get(receiver = TRANSACTION_SCOPE, returnType = UNIT))
+  .addStatement("connectionProvider.transaction(readOnly, body)")
+  .build()
+
+private fun transactionWithResultOverride(): FunSpec {
+  val result = TypeVariableName("R")
+  return FunSpec.builder("transactionWithResult")
+    .addModifiers(KModifier.OVERRIDE)
+    .addAnnotation(throwsAnnotation(SQL_EXCEPTION, ILLEGAL_STATE_EXCEPTION, ROLLBACK_EXCEPTION))
+    .addTypeVariable(result)
+    .addParameter("readOnly", Boolean::class)
+    .addParameter("body", LambdaTypeName.get(receiver = TRANSACTION_SCOPE, returnType = result))
+    .returns(result)
+    .addStatement("return connectionProvider.transactionWithResult(readOnly, body)")
+    .build()
+}
+
 private fun addDependencyInjectionAnnotations(
   classBuilder: TypeSpec.Builder,
   frameworks: Set<Framework>,
@@ -227,10 +265,8 @@ private fun generateQueryInterface(
   val interfaceBuilder = TypeSpec.interfaceBuilder(interfaceName)
 
   if (usesNormManagedTransactions(frameworks)) {
-    // Norm-managed transactions: the concrete PostgresQueries extends RealTransactable, so the interface
-    // can expose Norm-managed transactions directly. Data-integration frameworks route transactions
-    // through @Transactional and the concrete class has no transaction methods, so declaring them here
-    // would break the implements relationship.
+    // Data-integration frameworks route transactions through @Transactional and the concrete class has no
+    // transaction methods, so declaring them here would break the implements relationship.
     interfaceBuilder.addSuperinterface(TRANSACTABLE)
   }
 

@@ -58,7 +58,7 @@ class SourceSetCodeTest {
       assertThat(files.byType("PostgresTestQueries").contents).all {
         contains("public class PostgresTestQueries(")
         contains("TestQueries {")
-        contains("connectionProvider: ConnectionProvider,")
+        contains("connectionProvider: TransactionalConnectionProvider,")
       }
     }
 

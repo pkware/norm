@@ -288,9 +288,11 @@ documented, and `main` is rejected because main queries belong in `queries`. A d
   `compileTestKotlin` and `prepareKotlinIdeaImportNorm` depend on it, `compileKotlin` does not. Editing only a test
   query file leaves `normGenerate<Name>` up to date.
 - **Output:** `build/generated/norm-test/<Name>/`. Main output stays in `build/generated/norm/`.
-- **Generated names:** `TestQueries` and `PostgresTestQueries`. `PostgresTestQueries` takes a `ConnectionProvider`,
-  carries the DI annotations of the configured `frameworks` with `missingBeans = [TestQueries::class]`, and generates
-  no `ConnectionProvider` of its own. Test queries get no CRUD methods. `typeMappings` apply as for main queries.
+- **Generated names:** `TestQueries` and `PostgresTestQueries`. `PostgresTestQueries` takes the same connection
+  provider type as `PostgresQueries`: a `TransactionalConnectionProvider` when Norm manages transactions (no
+  `frameworks`, or `Framework.MICRONAUT`), otherwise a `ConnectionProvider`. It carries the DI annotations of the
+  configured `frameworks` with `missingBeans = [TestQueries::class]`, and generates no `ConnectionProvider` of its own.
+  Test queries get no CRUD methods. `typeMappings` apply as for main queries.
 - **Shared types:** The test code compiles together with the main code. A type that the test queries need and main
   generates identically, such as the model of a table both read, is generated once, in the main output. A type only
   the test queries need, such as an enum used by no main query, is generated into the test output. When both

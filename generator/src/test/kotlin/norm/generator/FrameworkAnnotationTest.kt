@@ -154,9 +154,11 @@ class FrameworkAnnotationTest {
     }
 
     @Test
-    fun `MICRONAUT_DATA does not make PostgresQueries extend RealTransactable`() {
+    fun `MICRONAUT_DATA takes a ConnectionProvider and has no Transactable`() {
       val code = generatePostgresQueriesCode(setOf(Framework.MICRONAUT_DATA))
-      assertThat(code).doesNotContain("RealTransactable")
+      assertThat(code).containsMatch(Regex("""connectionProvider: ConnectionProvider,"""))
+      assertThat(code).doesNotContain("TransactionalConnectionProvider")
+      assertThat(code).doesNotContain("Transactable")
     }
   }
 
@@ -176,9 +178,9 @@ class FrameworkAnnotationTest {
     }
 
     @Test
-    fun `MICRONAUT makes PostgresQueries extend RealTransactable`() {
+    fun `MICRONAUT takes a TransactionalConnectionProvider`() {
       val code = generatePostgresQueriesCode(setOf(Framework.MICRONAUT))
-      assertThat(code).containsMatch(Regex("RealTransactable"))
+      assertThat(code).containsMatch(Regex("""connectionProvider: TransactionalConnectionProvider,"""))
     }
 
     @Test
@@ -198,6 +200,14 @@ class FrameworkAnnotationTest {
       val code = generatePostgresQueriesCode(setOf(Framework.SPRING_DATA))
       assertThat(code).containsMatch(Regex("""@Component"""))
     }
+
+    @Test
+    fun `SPRING_DATA takes a ConnectionProvider and has no Transactable`() {
+      val code = generatePostgresQueriesCode(setOf(Framework.SPRING_DATA))
+      assertThat(code).containsMatch(Regex("""connectionProvider: ConnectionProvider,"""))
+      assertThat(code).doesNotContain("TransactionalConnectionProvider")
+      assertThat(code).doesNotContain("Transactable")
+    }
   }
 
   @Nested
@@ -209,6 +219,29 @@ class FrameworkAnnotationTest {
       assertThat(code).doesNotContain("@Singleton")
       assertThat(code).doesNotContain("@Component")
       assertThat(code).doesNotContain("@Requires")
+    }
+
+    @Test
+    fun `empty frameworks takes a TransactionalConnectionProvider`() {
+      val code = generatePostgresQueriesCode(emptySet())
+      assertThat(code).containsMatch(Regex("""connectionProvider: TransactionalConnectionProvider,"""))
+    }
+
+    @Test
+    fun `empty frameworks overrides both Transactable members with checked exceptions`() {
+      val code = generatePostgresQueriesCode(emptySet())
+      assertThat(code).containsMatch(
+        Regex(
+          """@Throws\(\s*SQLException::class,\s*IllegalStateException::class,?\s*\)""" +
+            """\s+override fun transaction\(""",
+        ),
+      )
+      assertThat(code).containsMatch(
+        Regex(
+          """@Throws\(\s*SQLException::class,\s*IllegalStateException::class,\s*RollbackException::class,?\s*\)""" +
+            """\s+override fun <R> transactionWithResult\(""",
+        ),
+      )
     }
   }
 

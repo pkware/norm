@@ -1,6 +1,5 @@
 package norm.e2e
 
-import norm.ConnectionProvider
 import norm.NormDriver
 import norm.TransactionalConnectionProvider
 import org.intellij.lang.annotations.Language
@@ -32,7 +31,7 @@ import javax.sql.DataSource
 @Execution(ExecutionMode.SAME_THREAD)
 abstract class PostgresTestBase {
 
-  protected lateinit var connectionProvider: ConnectionProvider
+  protected lateinit var connectionProvider: TransactionalConnectionProvider
 
   @AutoClose
   private lateinit var connection: Connection
