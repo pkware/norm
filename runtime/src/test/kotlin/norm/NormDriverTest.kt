@@ -4,10 +4,12 @@ import assertk.assertFailure
 import assertk.assertThat
 import assertk.assertions.containsExactly
 import assertk.assertions.hasMessage
+import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotNull
 import assertk.assertions.isNull
+import assertk.assertions.isSameInstanceAs
 import assertk.assertions.isTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Nested
@@ -16,6 +18,10 @@ import org.junit.jupiter.api.extension.ExtendWith
 import org.mockito.Mock
 import org.mockito.junit.jupiter.MockitoExtension
 import org.mockito.kotlin.any
+import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.eq
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import java.sql.Connection
@@ -54,6 +60,9 @@ class NormDriverTest {
   /** Produces the result of [Connection.prepareStatement]; tests replace it to make preparation fail. */
   private var prepareStatement: () -> PreparedStatement = { preparedStatement }
 
+  /** Names each batch interaction in the order it happens. */
+  private val events = mutableListOf<String>()
+
   private lateinit var driver: NormDriver
 
   @BeforeEach
@@ -61,7 +70,6 @@ class NormDriverTest {
     withConnectionReleased = false
     borrowReleaseCount = 0
     prepareStatement = { preparedStatement }
-    whenever(connection.prepareStatement(any<String>())).thenAnswer { prepareStatement() }
 
     val provider = object : ConnectionProvider {
       override fun <R> withConnection(block: (Connection) -> R): R {
@@ -79,9 +87,26 @@ class NormDriverTest {
     driver = NormDriver(provider)
   }
 
+  private fun stubAddBatch() {
+    doAnswer { events.add("addBatch") }.whenever(preparedStatement).addBatch()
+  }
+
+  private fun <T> recordingItems(items: List<T>): Iterable<T> = Iterable {
+    events.add("iterate")
+    items.iterator()
+  }
+
+  /** Routes the single-argument [Connection.prepareStatement] to [prepareStatement]. */
+  private fun stubPrepareStatement() {
+    whenever(connection.prepareStatement(any<String>())).thenAnswer { prepareStatement() }
+  }
+
   /** Single-row queries use [ConnectionProvider.withConnection] — connection is scoped to the lambda. */
   @Nested
   inner class QueryOne {
+    @BeforeEach
+    fun stubPrepare() = stubPrepareStatement()
+
     @Test
     fun `returns mapped result`() {
       whenever(preparedStatement.executeQuery()).thenReturn(resultSet)
@@ -155,6 +180,9 @@ class NormDriverTest {
   /** Write operations use [ConnectionProvider.withConnection] — connection is scoped to the lambda. */
   @Nested
   inner class ExecuteRows {
+    @BeforeEach
+    fun stubPrepare() = stubPrepareStatement()
+
     @Test
     fun `returns affected row count`() {
       whenever(preparedStatement.executeUpdate()).thenReturn(3)
@@ -181,6 +209,9 @@ class NormDriverTest {
    */
   @Nested
   inner class StreamTests {
+    @BeforeEach
+    fun stubPrepare() = stubPrepareStatement()
+
     @Test
     fun `lazily reads ResultSet rows`() {
       whenever(preparedStatement.executeQuery()).thenReturn(resultSet)
@@ -270,11 +301,267 @@ class NormDriverTest {
     }
   }
 
+  /** Batch execution uses [ConnectionProvider.withConnection] — connection and statement are scoped to the call. */
+  @Nested
+  inner class ExecuteBatch {
+    private val sql = "INSERT INTO t (name) VALUES (?)"
+
+    @BeforeEach
+    fun stubPrepare() {
+      prepareStatement = {
+        events.add("prepare")
+        preparedStatement
+      }
+      stubPrepareStatement()
+    }
+
+    private fun stubFlushes(vararg flushResults: IntArray) {
+      val remaining = ArrayDeque(flushResults.toList())
+      whenever(preparedStatement.executeBatch()).thenAnswer {
+        events.add("executeBatch")
+        remaining.removeFirst()
+      }
+    }
+
+    private fun executeBatch(items: List<Int>, batchSize: Int): IntArray =
+      driver.executeBatch(sql, recordingItems(items), batchSize) { item -> events.add("bind $item") }
+
+    private fun assertSingleFlushAtEnd(batchSize: Int) {
+      val flushed = intArrayOf(1, 1, 1)
+      stubAddBatch()
+      stubFlushes(flushed)
+
+      val result = executeBatch(listOf(1, 2, 3), batchSize)
+
+      assertThat(events).containsExactly(
+        "prepare", "iterate",
+        "bind 1", "addBatch", "bind 2", "addBatch", "bind 3", "addBatch",
+        "executeBatch",
+      )
+      assertThat(result).isSameInstanceAs(flushed)
+    }
+
+    @Test
+    fun `empty input prepares the statement, does not flush, and returns an empty array`() {
+      val result = executeBatch(emptyList(), batchSize = 3)
+
+      assertThat(events).containsExactly("prepare", "iterate")
+      verify(preparedStatement, never()).executeBatch()
+      assertThat(result.toList()).isEmpty()
+    }
+
+    @Test
+    fun `input equal to the batch size flushes once and returns that flush`() {
+      val flushed = intArrayOf(1, 1, 1)
+      stubAddBatch()
+      stubFlushes(flushed)
+
+      val result = executeBatch(listOf(1, 2, 3), batchSize = 3)
+
+      assertThat(events).containsExactly(
+        "prepare", "iterate",
+        "bind 1", "addBatch", "bind 2", "addBatch", "bind 3", "addBatch",
+        "executeBatch",
+      )
+      assertThat(result).isSameInstanceAs(flushed)
+    }
+
+    @Test
+    fun `input of two batches and a remainder flushes three times and combines results in order`() {
+      stubAddBatch()
+      stubFlushes(intArrayOf(10, 11), intArrayOf(20, 21), intArrayOf(30))
+
+      val result = executeBatch(listOf(1, 2, 3, 4, 5), batchSize = 2)
+
+      assertThat(events).containsExactly(
+        "prepare", "iterate",
+        "bind 1", "addBatch", "bind 2", "addBatch", "executeBatch",
+        "bind 3", "addBatch", "bind 4", "addBatch", "executeBatch",
+        "bind 5", "addBatch", "executeBatch",
+      )
+      assertThat(result.toList()).containsExactly(10, 11, 20, 21, 30)
+    }
+
+    @Test
+    fun `batch size of zero flushes once after the last item`() {
+      assertSingleFlushAtEnd(batchSize = 0)
+    }
+
+    @Test
+    fun `negative batch size flushes once after the last item`() {
+      assertSingleFlushAtEnd(batchSize = -1)
+    }
+
+    @Test
+    fun `statement is closed and connection is released after completion`() {
+      stubAddBatch()
+      stubFlushes(intArrayOf(1))
+
+      executeBatch(listOf(1), batchSize = 1)
+
+      verify(preparedStatement).close()
+      assertThat(withConnectionReleased).isTrue()
+    }
+
+    @Test
+    fun `statement is closed and connection is released when executeBatch throws`() {
+      val failure = SQLException("batch failed")
+      stubAddBatch()
+      whenever(preparedStatement.executeBatch()).thenThrow(failure)
+
+      assertFailure { executeBatch(listOf(1), batchSize = 1) }.isEqualTo(failure)
+
+      verify(preparedStatement).close()
+      assertThat(withConnectionReleased).isTrue()
+    }
+  }
+
+  /**
+   * Batch execution with generated keys prepares the statement with column names and reads
+   * [PreparedStatement.getGeneratedKeys] after every flush.
+   */
+  @Nested
+  inner class ExecuteBatchReturning {
+    private val sql = "INSERT INTO t (name) VALUES (?)"
+    private val columnNames = arrayOf("id")
+
+    @BeforeEach
+    fun stubPrepare() {
+      prepareStatement = {
+        events.add("prepare")
+        preparedStatement
+      }
+      whenever(connection.prepareStatement(eq(sql), eq(columnNames))).thenAnswer { prepareStatement() }
+    }
+
+    private fun generatedKeys(ids: List<Int>): ResultSet {
+      val keys = mock<ResultSet>()
+      var cursor = -1
+      whenever(keys.next()).thenAnswer { ++cursor < ids.size }
+      whenever(keys.getInt(1)).thenAnswer { ids[cursor] }
+      doAnswer { events.add("close keys") }.whenever(keys).close()
+      return keys
+    }
+
+    private fun stubFlushes(vararg keyBatches: List<Int>) {
+      val remaining = ArrayDeque(keyBatches.toList())
+      whenever(preparedStatement.executeBatch()).thenAnswer {
+        events.add("executeBatch")
+        intArrayOf(1)
+      }
+      whenever(preparedStatement.generatedKeys).thenAnswer {
+        events.add("generatedKeys")
+        generatedKeys(remaining.removeFirst())
+      }
+    }
+
+    private fun executeBatchReturning(items: List<Int>, batchSize: Int): List<Int> = driver.executeBatchReturning(
+      sql,
+      columnNames,
+      recordingItems(items),
+      batchSize,
+      rowReader = { getInt(1).also { events.add("read $it") } },
+    ) { item -> events.add("bind $item") }
+
+    private fun assertSingleFlushAtEnd(batchSize: Int) {
+      stubAddBatch()
+      stubFlushes(listOf(10, 11, 12))
+
+      val result = executeBatchReturning(listOf(1, 2, 3), batchSize)
+
+      assertThat(events).containsExactly(
+        "prepare", "iterate",
+        "bind 1", "addBatch", "bind 2", "addBatch", "bind 3", "addBatch",
+        "executeBatch", "generatedKeys", "read 10", "read 11", "read 12", "close keys",
+      )
+      assertThat(result).containsExactly(10, 11, 12)
+    }
+
+    @Test
+    fun `empty input prepares the statement, does not flush, and returns an empty list`() {
+      val result = executeBatchReturning(emptyList(), batchSize = 3)
+
+      assertThat(events).containsExactly("prepare", "iterate")
+      verify(preparedStatement, never()).executeBatch()
+      assertThat(result).isEmpty()
+    }
+
+    @Test
+    fun `input equal to the batch size flushes once`() {
+      stubAddBatch()
+      stubFlushes(listOf(10, 11, 12))
+
+      val result = executeBatchReturning(listOf(1, 2, 3), batchSize = 3)
+
+      assertThat(events).containsExactly(
+        "prepare", "iterate",
+        "bind 1", "addBatch", "bind 2", "addBatch", "bind 3", "addBatch",
+        "executeBatch", "generatedKeys", "read 10", "read 11", "read 12", "close keys",
+      )
+      assertThat(result).containsExactly(10, 11, 12)
+    }
+
+    @Test
+    fun `input of two batches and a remainder reads generated keys after each flush in order`() {
+      stubAddBatch()
+      stubFlushes(listOf(10, 11), listOf(20, 21), listOf(30))
+
+      val result = executeBatchReturning(listOf(1, 2, 3, 4, 5), batchSize = 2)
+
+      assertThat(events).containsExactly(
+        "prepare", "iterate",
+        "bind 1", "addBatch", "bind 2", "addBatch",
+        "executeBatch", "generatedKeys", "read 10", "read 11", "close keys",
+        "bind 3", "addBatch", "bind 4", "addBatch",
+        "executeBatch", "generatedKeys", "read 20", "read 21", "close keys",
+        "bind 5", "addBatch",
+        "executeBatch", "generatedKeys", "read 30", "close keys",
+      )
+      assertThat(result).containsExactly(10, 11, 20, 21, 30)
+    }
+
+    @Test
+    fun `batch size of zero flushes once after the last item`() {
+      assertSingleFlushAtEnd(batchSize = 0)
+    }
+
+    @Test
+    fun `negative batch size flushes once after the last item`() {
+      assertSingleFlushAtEnd(batchSize = -1)
+    }
+
+    @Test
+    fun `statement is closed and connection is released after completion`() {
+      stubAddBatch()
+      stubFlushes(listOf(10))
+
+      executeBatchReturning(listOf(1), batchSize = 1)
+
+      verify(preparedStatement).close()
+      assertThat(withConnectionReleased).isTrue()
+    }
+
+    @Test
+    fun `statement is closed and connection is released when executeBatch throws`() {
+      val failure = SQLException("batch failed")
+      stubAddBatch()
+      whenever(preparedStatement.executeBatch()).thenThrow(failure)
+
+      assertFailure { executeBatchReturning(listOf(1), batchSize = 1) }.isEqualTo(failure)
+
+      verify(preparedStatement).close()
+      assertThat(withConnectionReleased).isTrue()
+    }
+  }
+
   /** Verifies the convenience [NormDriver] constructor that accepts a raw [DataSource]. */
   @Nested
   inner class DataSourceConstructor {
     @Mock
     lateinit var dataSource: DataSource
+
+    @BeforeEach
+    fun stubPrepare() = stubPrepareStatement()
 
     @Test
     fun `produces working driver`() {

@@ -121,37 +121,85 @@ public class NormDriver(private val connectionProvider: ConnectionProvider) {
   }
 
   /**
-   * Executes a SQL statement with generated-key retrieval enabled.
+   * Executes [sql] once per element of [items], sending the statements to the database in batches of [batchSize].
    *
-   * The statement is prepared via [java.sql.Connection.prepareStatement] with [columnNames],
-   * which tells the JDBC driver to populate [PreparedStatement.getGeneratedKeys] after
-   * execution. The [action] lambda receives the prepared statement and is responsible for
-   * calling [PreparedStatement.addBatch], [PreparedStatement.executeBatch], and reading
-   * [PreparedStatement.getGeneratedKeys] as needed.
+   * Each element is bound with [bind] and added to the batch. A batch is sent whenever it holds [batchSize]
+   * elements, and once more at the end if elements remain. A [batchSize] of zero or less sends a single batch after
+   * the last element.
    *
-   * The prepared statement is closed automatically via [PreparedStatement.use] after
-   * [action] returns.
-   *
-   * @param sql The SQL statement to execute. Must NOT contain a RETURNING clause — the
-   *   returning columns are specified via [columnNames] instead.
-   * @param columnNames Column names whose generated values should be retrievable via
-   *   [PreparedStatement.getGeneratedKeys] after execution.
-   * @param action Block that executes batch operations on the prepared statement and returns
-   *   the accumulated result.
-   * @param RowType The type returned by [action].
+   * @param sql to execute.
+   * @param items elements to bind, one per execution of [sql].
+   * @param batchSize number of elements sent per batch.
+   * @param bind populates the parameters of the [PreparedStatement] from an element.
+   * @param Input element type.
+   * @return the update count of every element in iteration order. Empty when [items] is empty.
    *
    * @throws SQLException if a database access error occurs.
-   * @throws SQLTimeoutException when the driver has determined that the timeout value specified
-   *   by the `setLoginTimeout` method has been exceeded and has at least tried to cancel the
-   *   current database connection attempt.
+   * @throws SQLTimeoutException when the driver has determined that the timeout value specified by the
+   * `setLoginTimeout` method has been exceeded and has at least tried to cancel the current database connection
+   * attempt.
    */
   @Throws(SQLException::class, SQLTimeoutException::class)
-  public fun <RowType> executeBatchWithGeneratedKeys(
+  public fun <Input> executeBatch(
+    @Language("PostgreSQL") sql: String,
+    items: Iterable<Input>,
+    batchSize: Int,
+    bind: PreparedStatement.(Input) -> Unit,
+  ): IntArray = connectionProvider.withConnection { connection ->
+    connection.prepareStatement(sql).use { statement ->
+      val results = mutableListOf<IntArray>()
+      var totalCount = 0
+      statement.addBatches(items, batchSize, bind) { batchCount ->
+        results.add(statement.executeBatch())
+        totalCount += batchCount
+      }
+      combineBatchResults(results, totalCount, batchSize)
+    }
+  }
+
+  /**
+   * Executes [sql] once per element of [items] in batches of [batchSize], reading the generated keys of every batch.
+   *
+   * Batching follows [executeBatch]. After each batch is sent, every row of [PreparedStatement.getGeneratedKeys] is
+   * read with [rowReader].
+   *
+   * @param sql to execute. Must not contain a `RETURNING` clause. [columnNames] selects the returned columns.
+   * @param columnNames columns whose generated values are read from each batch.
+   * @param items elements to bind, one per execution of [sql].
+   * @param batchSize number of elements sent per batch.
+   * @param rowReader extracts a [RowType] from a row of generated keys.
+   * @param bind populates the parameters of the [PreparedStatement] from an element.
+   * @param Input element type.
+   * @param RowType Type to return.
+   * @return the rows read by [rowReader], in batch order and, within a batch, in [ResultSet] order. Empty when
+   * [items] is empty.
+   *
+   * @throws SQLException if a database access error occurs.
+   * @throws SQLTimeoutException when the driver has determined that the timeout value specified by the
+   * `setLoginTimeout` method has been exceeded and has at least tried to cancel the current database connection
+   * attempt.
+   */
+  @Throws(SQLException::class, SQLTimeoutException::class)
+  public fun <Input, RowType> executeBatchReturning(
     @Language("PostgreSQL") sql: String,
     columnNames: Array<String>,
-    action: PreparedStatement.() -> RowType,
-  ): RowType = connectionProvider.withConnection { connection ->
-    connection.prepareStatement(sql, columnNames).use(action)
+    items: Iterable<Input>,
+    batchSize: Int,
+    rowReader: ResultSet.() -> RowType,
+    bind: PreparedStatement.(Input) -> Unit,
+  ): List<RowType> = connectionProvider.withConnection { connection ->
+    connection.prepareStatement(sql, columnNames).use { statement ->
+      val rows = mutableListOf<RowType>()
+      statement.addBatches(items, batchSize, bind) {
+        statement.executeBatch()
+        statement.generatedKeys.use { generatedKeys ->
+          while (generatedKeys.next()) {
+            rows.add(generatedKeys.rowReader())
+          }
+        }
+      }
+      rows
+    }
   }
 
   /**
@@ -173,6 +221,45 @@ public class NormDriver(private val connectionProvider: ConnectionProvider) {
     @Language("PostgreSQL") sql: String,
     rowReader: ResultSet.() -> RowType,
   ): Query<RowType> = BindingQuery(sql, rowReader, this)
+
+  /**
+   * Binds each of [items] and adds it to the batch.
+   *
+   * @param flush sends the pending batch and receives its element count.
+   */
+  private fun <Input> PreparedStatement.addBatches(
+    items: Iterable<Input>,
+    batchSize: Int,
+    bind: PreparedStatement.(Input) -> Unit,
+    flush: (batchCount: Int) -> Unit,
+  ) {
+    var batchCount = 0
+    for (item in items) {
+      bind(item)
+      addBatch()
+      batchCount++
+      if (batchCount == batchSize) {
+        flush(batchCount)
+        batchCount = 0
+      }
+    }
+    if (batchCount > 0) {
+      flush(batchCount)
+    }
+  }
+
+  private fun combineBatchResults(results: List<IntArray>, totalCount: Int, batchSize: Int): IntArray =
+    when (results.size) {
+      0 -> IntArray(0)
+      1 -> results[0]
+      else -> {
+        val result = results[0].copyOf(totalCount)
+        for (i in 1 until results.size) {
+          results[i].copyInto(result, batchSize * i)
+        }
+        result
+      }
+    }
 
   private fun <RowType> readRows(
     sql: String,

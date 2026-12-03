@@ -17,7 +17,6 @@ import norm.ManyProcessor
 import norm.NormDriver
 import norm.Query
 import norm.RealTransactable
-import norm.combineExecBatchResults
 
 public class PostgresQueries(
   connectionProvider: ConnectionProvider,
@@ -76,27 +75,9 @@ public class PostgresQueries(
     batchSize: Int,
   ): IntArray {
     val sql = "INSERT INTO author (name, bio) VALUES (?, ?)"
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        setString(1, name(entry))
-        setString(2, bio(entry))
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      setString(1, name(entry))
+      setString(2, bio(entry))
     }
   }
 
@@ -161,27 +142,9 @@ public class PostgresQueries(
     batchSize: Int,
   ): IntArray {
     val sql = "UPDATE book SET title = ? WHERE id = ?"
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        setString(1, title(entry))
-        setInt(2, id(entry))
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      setString(1, title(entry))
+      setInt(2, id(entry))
     }
   }
 
@@ -302,27 +265,9 @@ public class PostgresQueries(
     batchSize: Int,
   ): IntArray {
     val sql = "INSERT INTO account (username, password) VALUES (?, crypt(?, gen_salt('bf')))"
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        setString(1, username(entry))
-        setString(2, crypt_param1(entry))
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      setString(1, username(entry))
+      setString(2, crypt_param1(entry))
     }
   }
 

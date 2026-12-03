@@ -23,7 +23,6 @@ import norm.Many
 import norm.ManyProcessor
 import norm.NormDriver
 import norm.RealTransactable
-import norm.combineExecBatchResults
 import norm.encodeToSqlArray
 import norm.mapElements
 import norm.withElementType
@@ -110,30 +109,12 @@ public class PostgresQueries(
         |INSERT INTO users (email, age, current_mood, metadata, preferences)
         |VALUES (?, ?, ?, ?, ?)
         """.trimMargin()
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        setString(1, emailAdapter.encode(email(entry)))
-        age(entry)?.let { setInt(2, positiveIntegerAdapter.encode(it)) } ?: setNull(2, Types.INTEGER)
-        setObject(3, moodAdapter.encode(current_mood(entry)), Types.OTHER)
-        setObject(4, jsonbAdapter.encode(metadata(entry)), Types.OTHER)
-        setObject(5, usersPreferencesAdapter.encode(preferences(entry)), Types.OTHER)
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      setString(1, emailAdapter.encode(email(entry)))
+      age(entry)?.let { setInt(2, positiveIntegerAdapter.encode(it)) } ?: setNull(2, Types.INTEGER)
+      setObject(3, moodAdapter.encode(current_mood(entry)), Types.OTHER)
+      setObject(4, jsonbAdapter.encode(metadata(entry)), Types.OTHER)
+      setObject(5, usersPreferencesAdapter.encode(preferences(entry)), Types.OTHER)
     }
   }
 
@@ -161,28 +142,10 @@ public class PostgresQueries(
     batchSize: Int,
   ): IntArray {
     val sql = "UPDATE users SET past_moods = ?, tag_list = ? WHERE id = ?"
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        past_moods(entry)?.let { setArray(1, it.encodeToSqlArray(connection, "mood", moodAdapter)) } ?: setNull(1, Types.ARRAY)
-        tag_list(entry)?.let { setArray(2, it.encodeToSqlArray(connection, "jsonb", jsonbAdapter)) } ?: setNull(2, Types.ARRAY)
-        setInt(3, id(entry))
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      past_moods(entry)?.let { setArray(1, it.encodeToSqlArray(connection, "mood", moodAdapter)) } ?: setNull(1, Types.ARRAY)
+      tag_list(entry)?.let { setArray(2, it.encodeToSqlArray(connection, "jsonb", jsonbAdapter)) } ?: setNull(2, Types.ARRAY)
+      setInt(3, id(entry))
     }
   }
 
@@ -223,27 +186,9 @@ public class PostgresQueries(
     batchSize: Int,
   ): IntArray {
     val sql = "INSERT INTO documents (payload, doc) VALUES (?, ?)"
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        setObject(1, jsonAdapter.encode(payload(entry)), Types.OTHER)
-        doc(entry)?.let { setObject(2, jsonDocumentAdapter.encode(it), Types.OTHER) } ?: setNull(2, Types.OTHER)
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      setObject(1, jsonAdapter.encode(payload(entry)), Types.OTHER)
+      doc(entry)?.let { setObject(2, jsonDocumentAdapter.encode(it), Types.OTHER) } ?: setNull(2, Types.OTHER)
     }
   }
 
@@ -353,30 +298,12 @@ public class PostgresQueries(
     batchSize: Int,
   ): IntArray {
     val sql = "UPDATE schedules SET event_dates = ?, scores = ?, notes = ?, holidays = ? WHERE id = ?"
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        event_dates(entry)?.let { setArray(1, it.encodeToSqlArray(connection, "event_date", eventDateAdapter)) } ?: setNull(1, Types.ARRAY)
-        scores(entry)?.let { setArray(2, it.encodeToSqlArray(connection, "positive_integer", positiveIntegerAdapter)) } ?: setNull(2, Types.ARRAY)
-        notes(entry)?.let { setArray(3, it.encodeToSqlArray(connection, "note_text", noteTextAdapter)) } ?: setNull(3, Types.ARRAY)
-        holidays(entry)?.let { setArray(4, it.encodeToSqlArray(connection, "date", dateAdapter)) } ?: setNull(4, Types.ARRAY)
-        setInt(5, id(entry))
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      event_dates(entry)?.let { setArray(1, it.encodeToSqlArray(connection, "event_date", eventDateAdapter)) } ?: setNull(1, Types.ARRAY)
+      scores(entry)?.let { setArray(2, it.encodeToSqlArray(connection, "positive_integer", positiveIntegerAdapter)) } ?: setNull(2, Types.ARRAY)
+      notes(entry)?.let { setArray(3, it.encodeToSqlArray(connection, "note_text", noteTextAdapter)) } ?: setNull(3, Types.ARRAY)
+      holidays(entry)?.let { setArray(4, it.encodeToSqlArray(connection, "date", dateAdapter)) } ?: setNull(4, Types.ARRAY)
+      setInt(5, id(entry))
     }
   }
 

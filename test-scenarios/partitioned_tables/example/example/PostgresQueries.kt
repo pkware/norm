@@ -20,7 +20,6 @@ import norm.Many
 import norm.ManyProcessor
 import norm.NormDriver
 import norm.RealTransactable
-import norm.combineExecBatchResults
 
 public class PostgresQueries(
   connectionProvider: ConnectionProvider,
@@ -101,27 +100,9 @@ public class PostgresQueries(
     batchSize: Int,
   ): IntArray {
     val sql = "INSERT INTO event (category, payload) VALUES (?, ?::jsonb)"
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        setString(1, category(entry))
-        setObject(2, payload(entry), Types.OTHER)
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      setString(1, category(entry))
+      setObject(2, payload(entry), Types.OTHER)
     }
   }
 }

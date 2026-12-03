@@ -27,9 +27,7 @@ import norm.ManyProcessor
 import norm.NormDriver
 import norm.Query
 import norm.RealTransactable
-import norm.combineExecBatchResults
 import norm.mapElements
-import norm.readGeneratedKeys
 import norm.toSqlArray
 
 public class PostgresQueries(
@@ -164,32 +162,16 @@ public class PostgresQueries(
     val columnNames = arrayOf("logged_at")
     var nextParameterIndex = 1
     val logged_atIndex: Int? = if (logged_at != null) { nextParameterIndex += 1; nextParameterIndex } else null
-    return driver.executeBatchWithGeneratedKeys(sql, columnNames) {
-      val rowReader: ResultSet.() -> T = {
-        mapper(
-          getObject(1, OffsetDateTime::class.java).toInstant(),
-        )
+    val rowReader: ResultSet.() -> T = {
+      mapper(
+        getObject(1, OffsetDateTime::class.java).toInstant(),
+      )
+    }
+    return driver.executeBatchReturning(sql, columnNames, stream, batchSize, rowReader) { entry ->
+      setString(1, message(entry))
+      if (logged_atIndex != null) {
+        setObject(logged_atIndex, OffsetDateTime.ofInstant(logged_at!!(entry), ZoneOffset.UTC))
       }
-      val results = mutableListOf<T>()
-      var batchCount = 0
-      for (entry in stream) {
-        setString(1, message(entry))
-        if (logged_atIndex != null) {
-          setObject(logged_atIndex, OffsetDateTime.ofInstant(logged_at!!(entry), ZoneOffset.UTC))
-        }
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          executeBatch()
-          generatedKeys.use { readGeneratedKeys(it, rowReader, results) }
-          batchCount = 0
-        }
-      }
-      if (batchCount > 0) {
-        executeBatch()
-        generatedKeys.use { readGeneratedKeys(it, rowReader, results) }
-      }
-      results
     }
   }
 
@@ -266,34 +248,18 @@ public class PostgresQueries(
     val columnNames = arrayOf("id", "created_at")
     var nextParameterIndex = 2
     val created_atIndex: Int? = if (created_at != null) { nextParameterIndex += 1; nextParameterIndex } else null
-    return driver.executeBatchWithGeneratedKeys(sql, columnNames) {
-      val rowReader: ResultSet.() -> T = {
-        mapper(
-          getInt(1),
-          getObject(2, OffsetDateTime::class.java).toInstant(),
-        )
+    val rowReader: ResultSet.() -> T = {
+      mapper(
+        getInt(1),
+        getObject(2, OffsetDateTime::class.java).toInstant(),
+      )
+    }
+    return driver.executeBatchReturning(sql, columnNames, stream, batchSize, rowReader) { entry ->
+      setString(1, name(entry))
+      setString(2, bio(entry))
+      if (created_atIndex != null) {
+        setObject(created_atIndex, OffsetDateTime.ofInstant(created_at!!(entry), ZoneOffset.UTC))
       }
-      val results = mutableListOf<T>()
-      var batchCount = 0
-      for (entry in stream) {
-        setString(1, name(entry))
-        setString(2, bio(entry))
-        if (created_atIndex != null) {
-          setObject(created_atIndex, OffsetDateTime.ofInstant(created_at!!(entry), ZoneOffset.UTC))
-        }
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          executeBatch()
-          generatedKeys.use { readGeneratedKeys(it, rowReader, results) }
-          batchCount = 0
-        }
-      }
-      if (batchCount > 0) {
-        executeBatch()
-        generatedKeys.use { readGeneratedKeys(it, rowReader, results) }
-      }
-      results
     }
   }
 
@@ -357,26 +323,8 @@ public class PostgresQueries(
     batchSize: Int,
   ): IntArray {
     val sql = "DELETE FROM author WHERE id = ?"
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        setInt(1, id(entry))
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      setInt(1, id(entry))
     }
   }
 
@@ -425,30 +373,14 @@ public class PostgresQueries(
   ): List<T> {
     val sql = "INSERT INTO document (title, metadata) VALUES (?, ?)"
     val columnNames = arrayOf("id")
-    return driver.executeBatchWithGeneratedKeys(sql, columnNames) {
-      val rowReader: ResultSet.() -> T = {
-        mapper(
-          getInt(1),
-        )
-      }
-      val results = mutableListOf<T>()
-      var batchCount = 0
-      for (entry in stream) {
-        setString(1, title(entry))
-        setObject(2, metadata(entry), Types.OTHER)
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          executeBatch()
-          generatedKeys.use { readGeneratedKeys(it, rowReader, results) }
-          batchCount = 0
-        }
-      }
-      if (batchCount > 0) {
-        executeBatch()
-        generatedKeys.use { readGeneratedKeys(it, rowReader, results) }
-      }
-      results
+    val rowReader: ResultSet.() -> T = {
+      mapper(
+        getInt(1),
+      )
+    }
+    return driver.executeBatchReturning(sql, columnNames, stream, batchSize, rowReader) { entry ->
+      setString(1, title(entry))
+      setObject(2, metadata(entry), Types.OTHER)
     }
   }
 
@@ -509,26 +441,8 @@ public class PostgresQueries(
     batchSize: Int,
   ): IntArray {
     val sql = "DELETE FROM document WHERE id = ?"
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        setInt(1, id(entry))
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      setInt(1, id(entry))
     }
   }
 
@@ -605,30 +519,14 @@ public class PostgresQueries(
   ): List<T> {
     val sql = "INSERT INTO oid_group (required_oids, optional_oids) VALUES (?, ?)"
     val columnNames = arrayOf("id")
-    return driver.executeBatchWithGeneratedKeys(sql, columnNames) {
-      val rowReader: ResultSet.() -> T = {
-        mapper(
-          getInt(1),
-        )
-      }
-      val results = mutableListOf<T>()
-      var batchCount = 0
-      for (entry in stream) {
-        setArray(1, oidSetAdapter.encode(required_oids(entry)).toSqlArray(connection, "oid"))
-        optional_oids(entry)?.let { setArray(2, oidSetAdapter.encode(it).toSqlArray(connection, "oid")) } ?: setNull(2, Types.ARRAY)
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          executeBatch()
-          generatedKeys.use { readGeneratedKeys(it, rowReader, results) }
-          batchCount = 0
-        }
-      }
-      if (batchCount > 0) {
-        executeBatch()
-        generatedKeys.use { readGeneratedKeys(it, rowReader, results) }
-      }
-      results
+    val rowReader: ResultSet.() -> T = {
+      mapper(
+        getInt(1),
+      )
+    }
+    return driver.executeBatchReturning(sql, columnNames, stream, batchSize, rowReader) { entry ->
+      setArray(1, oidSetAdapter.encode(required_oids(entry)).toSqlArray(connection, "oid"))
+      optional_oids(entry)?.let { setArray(2, oidSetAdapter.encode(it).toSqlArray(connection, "oid")) } ?: setNull(2, Types.ARRAY)
     }
   }
 
@@ -689,26 +587,8 @@ public class PostgresQueries(
     batchSize: Int,
   ): IntArray {
     val sql = "DELETE FROM oid_group WHERE id = ?"
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        setInt(1, id(entry))
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      setInt(1, id(entry))
     }
   }
 
@@ -784,29 +664,11 @@ public class PostgresQueries(
     batchSize: Int,
   ): IntArray {
     val sql = "INSERT INTO order_item (order_id, item_id, quantity, price) VALUES (?, ?, ?, ?)"
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        setInt(1, order_id(entry))
-        setInt(2, item_id(entry))
-        setInt(3, quantity(entry))
-        setBigDecimal(4, price(entry))
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      setInt(1, order_id(entry))
+      setInt(2, item_id(entry))
+      setInt(3, quantity(entry))
+      setBigDecimal(4, price(entry))
     }
   }
 
@@ -883,27 +745,9 @@ public class PostgresQueries(
     batchSize: Int,
   ): IntArray {
     val sql = "DELETE FROM order_item WHERE order_id = ? AND item_id = ?"
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        setInt(1, order_id(entry))
-        setInt(2, item_id(entry))
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      setInt(1, order_id(entry))
+      setInt(2, item_id(entry))
     }
   }
 
@@ -1010,36 +854,20 @@ public class PostgresQueries(
     var nextParameterIndex = 0
     val themeIndex: Int? = if (theme != null) { nextParameterIndex += 1; nextParameterIndex } else null
     val noteIndex: Int? = if (note != null) { nextParameterIndex += 1; nextParameterIndex } else null
-    return driver.executeBatchWithGeneratedKeys(sql, columnNames) {
-      val rowReader: ResultSet.() -> T = {
-        mapper(
-          getInt(1),
-          getString(2),
-          getString(3),
-        )
+    val rowReader: ResultSet.() -> T = {
+      mapper(
+        getInt(1),
+        getString(2),
+        getString(3),
+      )
+    }
+    return driver.executeBatchReturning(sql, columnNames, stream, batchSize, rowReader) { entry ->
+      if (themeIndex != null) {
+        setString(themeIndex, theme!!(entry))
       }
-      val results = mutableListOf<T>()
-      var batchCount = 0
-      for (entry in stream) {
-        if (themeIndex != null) {
-          setString(themeIndex, theme!!(entry))
-        }
-        if (noteIndex != null) {
-          setString(noteIndex, note!!(entry))
-        }
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          executeBatch()
-          generatedKeys.use { readGeneratedKeys(it, rowReader, results) }
-          batchCount = 0
-        }
+      if (noteIndex != null) {
+        setString(noteIndex, note!!(entry))
       }
-      if (batchCount > 0) {
-        executeBatch()
-        generatedKeys.use { readGeneratedKeys(it, rowReader, results) }
-      }
-      results
     }
   }
 
@@ -1100,26 +928,8 @@ public class PostgresQueries(
     batchSize: Int,
   ): IntArray {
     val sql = "DELETE FROM preference WHERE id = ?"
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        setInt(1, id(entry))
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      setInt(1, id(entry))
     }
   }
 
@@ -1200,32 +1010,16 @@ public class PostgresQueries(
   ): List<T> {
     val sql = "INSERT INTO product (name, price, tax) VALUES (?, ?, ?)"
     val columnNames = arrayOf("id", "total")
-    return driver.executeBatchWithGeneratedKeys(sql, columnNames) {
-      val rowReader: ResultSet.() -> T = {
-        mapper(
-          getInt(1),
-          getBigDecimal(2),
-        )
-      }
-      val results = mutableListOf<T>()
-      var batchCount = 0
-      for (entry in stream) {
-        setString(1, name(entry))
-        setBigDecimal(2, price(entry))
-        setBigDecimal(3, tax(entry))
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          executeBatch()
-          generatedKeys.use { readGeneratedKeys(it, rowReader, results) }
-          batchCount = 0
-        }
-      }
-      if (batchCount > 0) {
-        executeBatch()
-        generatedKeys.use { readGeneratedKeys(it, rowReader, results) }
-      }
-      results
+    val rowReader: ResultSet.() -> T = {
+      mapper(
+        getInt(1),
+        getBigDecimal(2),
+      )
+    }
+    return driver.executeBatchReturning(sql, columnNames, stream, batchSize, rowReader) { entry ->
+      setString(1, name(entry))
+      setBigDecimal(2, price(entry))
+      setBigDecimal(3, tax(entry))
     }
   }
 
@@ -1292,26 +1086,8 @@ public class PostgresQueries(
     batchSize: Int,
   ): IntArray {
     val sql = "DELETE FROM product WHERE id = ?"
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        setInt(1, id(entry))
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      setInt(1, id(entry))
     }
   }
 
@@ -1399,31 +1175,15 @@ public class PostgresQueries(
   ): List<T> {
     val sql = "INSERT INTO quoted_columns (\"Foo\", \"My Col\", \"Select\") VALUES (?, ?, ?)"
     val columnNames = arrayOf("id")
-    return driver.executeBatchWithGeneratedKeys(sql, columnNames) {
-      val rowReader: ResultSet.() -> T = {
-        mapper(
-          getInt(1),
-        )
-      }
-      val results = mutableListOf<T>()
-      var batchCount = 0
-      for (entry in stream) {
-        setString(1, Foo(entry))
-        setString(2, `My Col`(entry))
-        setString(3, Select(entry))
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          executeBatch()
-          generatedKeys.use { readGeneratedKeys(it, rowReader, results) }
-          batchCount = 0
-        }
-      }
-      if (batchCount > 0) {
-        executeBatch()
-        generatedKeys.use { readGeneratedKeys(it, rowReader, results) }
-      }
-      results
+    val rowReader: ResultSet.() -> T = {
+      mapper(
+        getInt(1),
+      )
+    }
+    return driver.executeBatchReturning(sql, columnNames, stream, batchSize, rowReader) { entry ->
+      setString(1, Foo(entry))
+      setString(2, `My Col`(entry))
+      setString(3, Select(entry))
     }
   }
 
@@ -1487,26 +1247,8 @@ public class PostgresQueries(
     batchSize: Int,
   ): IntArray {
     val sql = "DELETE FROM quoted_columns WHERE id = ?"
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        setInt(1, id(entry))
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      setInt(1, id(entry))
     }
   }
 
@@ -1587,30 +1329,14 @@ public class PostgresQueries(
   ): List<T> {
     val sql = "INSERT INTO tag_group (required_tags, optional_tags) VALUES (?, ?)"
     val columnNames = arrayOf("id")
-    return driver.executeBatchWithGeneratedKeys(sql, columnNames) {
-      val rowReader: ResultSet.() -> T = {
-        mapper(
-          getInt(1),
-        )
-      }
-      val results = mutableListOf<T>()
-      var batchCount = 0
-      for (entry in stream) {
-        setArray(1, intSetAdapter.encode(required_tags(entry)).toSqlArray(connection, "int4"))
-        optional_tags(entry)?.let { setArray(2, intSetAdapter.encode(it).toSqlArray(connection, "int4")) } ?: setNull(2, Types.ARRAY)
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          executeBatch()
-          generatedKeys.use { readGeneratedKeys(it, rowReader, results) }
-          batchCount = 0
-        }
-      }
-      if (batchCount > 0) {
-        executeBatch()
-        generatedKeys.use { readGeneratedKeys(it, rowReader, results) }
-      }
-      results
+    val rowReader: ResultSet.() -> T = {
+      mapper(
+        getInt(1),
+      )
+    }
+    return driver.executeBatchReturning(sql, columnNames, stream, batchSize, rowReader) { entry ->
+      setArray(1, intSetAdapter.encode(required_tags(entry)).toSqlArray(connection, "int4"))
+      optional_tags(entry)?.let { setArray(2, intSetAdapter.encode(it).toSqlArray(connection, "int4")) } ?: setNull(2, Types.ARRAY)
     }
   }
 
@@ -1671,26 +1397,8 @@ public class PostgresQueries(
     batchSize: Int,
   ): IntArray {
     val sql = "DELETE FROM tag_group WHERE id = ?"
-    return driver.execute(sql) {
-      var totalCount = 0
-      var batchCount = 0
-      val results = mutableListOf<IntArray>()
-      for (entry in stream) {
-        setInt(1, id(entry))
-        addBatch()
-        batchCount++
-        if (batchCount == batchSize) {
-          results.add(executeBatch())
-          batchCount = 0
-          // Performance optimization to reduce register updates per loop iteration
-          totalCount += batchSize
-        }
-      }
-      if (batchCount > 0) {
-        results.add(executeBatch())
-        totalCount += batchCount
-      }
-      combineExecBatchResults(results, totalCount, batchSize)
+    return driver.executeBatch(sql, stream, batchSize) { entry ->
+      setInt(1, id(entry))
     }
   }
 
