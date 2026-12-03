@@ -1,6 +1,7 @@
 package norm.e2e
 
 import assertk.assertThat
+import assertk.assertions.containsAll
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNotNull
 import example.PostgresQueries
@@ -9,6 +10,7 @@ import norm.RollbackException
 import norm.TransactionalConnectionProvider
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import java.sql.SQLException
 
 class TransactionE2ETest : PostgresTestBase() {
 
@@ -18,6 +20,23 @@ class TransactionE2ETest : PostgresTestBase() {
   fun setupQueries() {
     val provider = TransactionalConnectionProvider(createRealDataSource())
     queries = PostgresQueries(provider)
+  }
+
+  @Test
+  fun `transaction declares SQLException and IllegalStateException`() {
+    val method = PostgresQueries::class.java
+      .getMethod("transaction", Boolean::class.javaPrimitiveType, Function1::class.java)
+
+    assertThat(method.exceptionTypes.toList()).containsAll(SQLException::class.java, IllegalStateException::class.java)
+  }
+
+  @Test
+  fun `transactionWithResult declares SQLException, IllegalStateException and RollbackException`() {
+    val method = PostgresQueries::class.java
+      .getMethod("transactionWithResult", Boolean::class.javaPrimitiveType, Function1::class.java)
+
+    assertThat(method.exceptionTypes.toList())
+      .containsAll(SQLException::class.java, IllegalStateException::class.java, RollbackException::class.java)
   }
 
   @Test

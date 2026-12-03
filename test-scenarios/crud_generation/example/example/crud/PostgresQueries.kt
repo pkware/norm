@@ -11,6 +11,7 @@ import java.time.ZoneOffset
 import kotlin.Any
 import kotlin.Array
 import kotlin.Boolean
+import kotlin.IllegalStateException
 import kotlin.Int
 import kotlin.IntArray
 import kotlin.Long
@@ -21,22 +22,37 @@ import kotlin.collections.List
 import kotlin.jvm.Throws
 import norm.ColumnAdapter
 import norm.ColumnValue
-import norm.ConnectionProvider
 import norm.Many
 import norm.ManyProcessor
 import norm.NormDriver
 import norm.Query
-import norm.RealTransactable
+import norm.RollbackException
+import norm.TransactionScope
+import norm.TransactionalConnectionProvider
 import norm.mapElements
 import norm.toSqlArray
 
 public class PostgresQueries(
-  connectionProvider: ConnectionProvider,
+  private val connectionProvider: TransactionalConnectionProvider,
   private val intSetAdapter: ColumnAdapter<IntSet, Array<Int?>> = IntSetAdapter(),
   private val oidSetAdapter: ColumnAdapter<OidSet, Array<Long?>> = OidSetAdapter(),
-) : RealTransactable(connectionProvider),
-    Queries {
+) : Queries {
   private val driver: NormDriver = NormDriver(connectionProvider)
+
+  @Throws(
+    SQLException::class,
+    IllegalStateException::class,
+  )
+  override fun transaction(readOnly: Boolean, body: TransactionScope.() -> Unit) {
+    connectionProvider.transaction(readOnly, body)
+  }
+
+  @Throws(
+    SQLException::class,
+    IllegalStateException::class,
+    RollbackException::class,
+  )
+  override fun <R> transactionWithResult(readOnly: Boolean, body: TransactionScope.() -> R): R = connectionProvider.transactionWithResult(readOnly, body)
 
   private fun <T : Any, Return> findAllAuthor(mapper: (id: Int, name: String) -> T, processor: ManyProcessor<T, Return>): Return {
     val sql = "SELECT id, name FROM author ORDER BY name"

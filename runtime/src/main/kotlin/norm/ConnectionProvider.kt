@@ -1,7 +1,6 @@
 package norm
 
 import java.sql.Connection
-import javax.sql.DataSource
 
 /**
  * Provides [Connection] instances for executing SQL operations.
@@ -14,10 +13,7 @@ import javax.sql.DataSource
  * - [withConnection] for operations that complete within a single callback (the common case)
  * - [borrowConnection] for operations that need the connection to outlive the method call (lazy streaming)
  *
- * For standalone use without a framework, construct via the [ConnectionProvider] factory function:
- * ```kotlin
- * val provider = ConnectionProvider(dataSource)
- * ```
+ * For standalone use without a framework, use [TransactionalConnectionProvider].
  */
 public interface ConnectionProvider {
 
@@ -43,22 +39,4 @@ public interface ConnectionProvider {
    * @return A [BorrowedConnection] wrapping the connection and its release action.
    */
   public fun borrowConnection(): BorrowedConnection
-}
-
-/**
- * Creates a [ConnectionProvider] backed by a [DataSource].
- *
- * Each call to [ConnectionProvider.withConnection] obtains a new connection from the [dataSource] and closes
- * it when the block completes. Each call to [ConnectionProvider.borrowConnection] obtains a new connection
- * that the caller must close.
- *
- * This is the appropriate [ConnectionProvider] for standalone use without a framework.
- */
-public fun ConnectionProvider(dataSource: DataSource): ConnectionProvider = object : ConnectionProvider {
-  override fun <R> withConnection(block: (Connection) -> R): R = dataSource.connection.use(block)
-
-  override fun borrowConnection(): BorrowedConnection {
-    val connection = dataSource.connection
-    return BorrowedConnection(connection) { connection.close() }
-  }
 }
