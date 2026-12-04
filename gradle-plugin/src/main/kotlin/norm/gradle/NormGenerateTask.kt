@@ -13,6 +13,7 @@ import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.FileTree
 import org.gradle.api.provider.ListProperty
+import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.Internal
@@ -25,6 +26,7 @@ import org.testcontainers.containers.PostgreSQLContainer
 import org.testcontainers.containers.wait.strategy.Wait
 import org.testcontainers.containers.wait.strategy.WaitAllStrategy
 import org.testcontainers.utility.DockerImageName
+import java.io.File
 import java.sql.Connection
 import java.sql.DriverManager
 import java.sql.SQLException
@@ -58,21 +60,16 @@ internal abstract class NormGenerateTask @Inject constructor(@get:Nested val dat
   @get:OutputDirectory
   abstract val generatedSources: DirectoryProperty
 
-  @get:Internal
-  abstract val projectDirectory: DirectoryProperty
-
   /**
-   * The `*.sql` files of every declared `schemas` directory, including undo migrations. [schemas] tracks the
-   * same files without undo migrations.
+   * The declared `schemas` entries in declared order: a [FileTree] of the `*.sql` files for each directory and a
+   * [File] for every other path.
    */
   @get:Internal
-  abstract val schemaDirectoryFiles: ConfigurableFileCollection
+  val declaredSchemas: Provider<List<Any>> = expandDeclaredPaths(database.schemas)
 
   init {
     group = NormPlugin.NORM_GROUP
     description = "Generates Kotlin code from SQL using JDBC analysis."
-    val declaredSchemas = expandDeclaredPaths(database.schemas)
-    schemaDirectoryFiles.from(declaredSchemas.map { entries -> entries.filterIsInstance<FileTree>() })
     schemas.from(
       declaredSchemas.map { entries ->
         entries.map { entry -> if (entry is FileTree) entry.filter { !isUndoMigration(it) } else entry }
@@ -80,7 +77,6 @@ internal abstract class NormGenerateTask @Inject constructor(@get:Nested val dat
     )
     queries.from(expandDeclaredPaths(database.queries))
     generatedSources.set(project.layout.buildDirectory.dir(NormPlugin.NORM_GENERATED_CODE))
-    projectDirectory.set(project.layout.projectDirectory)
   }
 
   /**
@@ -169,11 +165,9 @@ internal abstract class NormGenerateTask @Inject constructor(@get:Nested val dat
 
   private fun applySchemas(connection: Connection) {
     logger.lifecycle("Norm: Applying schemas...")
-    val schemaSources = resolveSchemaSources(
-      projectDirectory.get().asFile,
-      database.schemas.get(),
-      schemaDirectoryFiles.files,
-    )
+    val schemaSources = declaredSchemas.get().map { entry ->
+      if (entry is FileTree) SchemaSource.Directory(entry.files.toList()) else SchemaSource.SingleFile(entry as File)
+    }
     val order = orderMigrationFiles(schemaSources)
 
     if (order.skippedUndoMigrations.isNotEmpty()) {

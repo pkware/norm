@@ -560,6 +560,47 @@ class NormPluginTest {
   }
 
   @Test
+  fun `schema file declared alongside its own directory is applied once`() {
+    val project = TestProject(projectDir, BASIC_EMBEDS_SCENARIO)
+    project.setupSettingsOnly()
+
+    val schemaDir = projectDir.resolve("migrations")
+    Files.createDirectories(schemaDir)
+    val authorSchema = schemaDir.resolve("V1__create_author.sql")
+    authorSchema.writeText(AUTHOR_TABLE_SCHEMA_SQL)
+    writeSchemasBuildFile(project, schemaDir, authorSchema)
+
+    val result = project.gradle("normGenerateTest").build()
+    assertThat(result.task(":normGenerateTest")?.outcome).isEqualTo(SUCCESS)
+
+    val generatedFiles = collectKotlinFiles(project.generatedCodeDirectory, project.generatedCodeDirectory)
+    assertThat(generatedFiles.values.any { it.contains("Author") }, "Expected the author table in generated code")
+      .isTrue()
+  }
+
+  @Test
+  fun `only SQL files directly inside a declared directory are applied`() {
+    val project = TestProject(projectDir, BASIC_EMBEDS_SCENARIO)
+    project.setupSettingsOnly()
+
+    val schemaDir = projectDir.resolve("migrations")
+    val nestedDir = schemaDir.resolve("nested")
+    Files.createDirectories(nestedDir)
+    schemaDir.resolve("V1__create_author.sql").writeText(AUTHOR_TABLE_SCHEMA_SQL)
+    nestedDir.resolve("V2__create_book.sql").writeText(BOOK_TABLE_SCHEMA_SQL)
+    writeSchemasBuildFile(project, schemaDir)
+
+    val result = project.gradle("normGenerateTest").build()
+    assertThat(result.task(":normGenerateTest")?.outcome).isEqualTo(SUCCESS)
+
+    val generatedFiles = collectKotlinFiles(project.generatedCodeDirectory, project.generatedCodeDirectory)
+    assertThat(generatedFiles.values.any { it.contains("Author") }, "Expected the author table in generated code")
+      .isTrue()
+    assertThat(generatedFiles.values.none { it.contains("Book") }, "Expected no book table in generated code")
+      .isTrue()
+  }
+
+  @Test
   fun `configuration cache works with directory-based schemas`() {
     val project = TestProject(projectDir, BASIC_EMBEDS_SCENARIO)
     project.setupSettingsOnly()
@@ -1065,6 +1106,28 @@ class NormPluginTest {
           create("Test") {
             packageName = "example"
             schemas.addAll("$schemaDir")
+            generateCrud = true
+          }
+        }
+      }
+      """.trimIndent(),
+    )
+  }
+
+  private fun writeSchemasBuildFile(project: TestProject, vararg declaredSchemas: Path) {
+    val declaration = declaredSchemas.joinToString(", ") { "\"$it\"" }
+    project.buildFile.writeText(
+      """
+      plugins {
+        kotlin("jvm")
+        id("com.pkware.norm")
+      }
+
+      norm {
+        databases {
+          create("Test") {
+            packageName = "example"
+            schemas.addAll($declaration)
             generateCrud = true
           }
         }
