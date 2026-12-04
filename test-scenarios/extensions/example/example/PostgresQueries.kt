@@ -1,6 +1,5 @@
 package example
 
-import java.sql.PreparedStatement
 import java.sql.ResultSet
 import java.sql.SQLException
 import kotlin.Any
@@ -15,7 +14,6 @@ import kotlin.Unit
 import kotlin.collections.Iterable
 import kotlin.jvm.Throws
 import norm.Many
-import norm.ManyProcessor
 import norm.NormDriver
 import norm.RollbackException
 import norm.TransactionScope
@@ -102,11 +100,7 @@ public class PostgresQueries(
     }
   }
 
-  private fun <T : Any, Return> getUserSettings(
-    user_id: Int,
-    mapper: (setting_key: String, setting_value: String?) -> T,
-    processor: ManyProcessor<T, Return>,
-  ): Return {
+  override fun <T : Any> getUserSettings(user_id: Int, mapper: (setting_key: String, setting_value: String?) -> T): Many<T> {
     val sql = """
         |SELECT setting_key, setting_value
         |FROM user_settings
@@ -118,13 +112,10 @@ public class PostgresQueries(
         getString(2),
       )
     }
-    val queryBinder: (PreparedStatement.() -> Unit)? = {
+    return driver.queryMany(sql, rowReader) {
       setInt(1, user_id)
     }
-    return processor.invoke(sql, rowReader, queryBinder)
   }
-
-  override fun <T : Any> getUserSettings(user_id: Int, mapper: (setting_key: String, setting_value: String?) -> T): Many<T> = getUserSettings(user_id, mapper, driver::queryMany)
 
   @Throws(SQLException::class)
   override fun setSetting(
@@ -243,43 +234,30 @@ public class PostgresQueries(
     }
   }
 
-  private fun <T, Return> generateRandomNumbers(
+  override fun <T> generateRandomNumbers(
     normal_rand_param1: Int,
     normal_rand_param2: Double,
     normal_rand_param3: Double,
     mapper: (normal_rand: Double?) -> T,
-    processor: ManyProcessor<T, Return>,
-  ): Return {
+  ): Many<T> {
     val sql = "SELECT * FROM normal_rand(?, ?, ?)"
     val rowReader: ResultSet.() -> T = {
       mapper(
         getDouble(1).takeUnless { wasNull() },
       )
     }
-    val queryBinder: (PreparedStatement.() -> Unit)? = {
+    return driver.queryMany(sql, rowReader) {
       setInt(1, normal_rand_param1)
       setDouble(2, normal_rand_param2)
       setDouble(3, normal_rand_param3)
     }
-    return processor.invoke(sql, rowReader, queryBinder)
   }
 
-  override fun <T> generateRandomNumbers(
-    normal_rand_param1: Int,
-    normal_rand_param2: Double,
-    normal_rand_param3: Double,
-    mapper: (normal_rand: Double?) -> T,
-  ): Many<T> = generateRandomNumbers(normal_rand_param1, normal_rand_param2, normal_rand_param3, mapper, driver::queryMany)
-
-  private fun <T : Any, Return> getUserSettingsPivot(
-    crosstab_param1: String,
-    mapper: (
-      user_id: Int?,
-      setting1: String?,
-      setting2: String?,
-    ) -> T,
-    processor: ManyProcessor<T, Return>,
-  ): Return {
+  override fun <T : Any> getUserSettingsPivot(crosstab_param1: String, mapper: (
+    user_id: Int?,
+    setting1: String?,
+    setting2: String?,
+  ) -> T): Many<T> {
     val sql = """
         |SELECT user_id, setting1, setting2
         |FROM crosstab(?) AS ct(user_id int, setting1 text, setting2 text)
@@ -291,19 +269,12 @@ public class PostgresQueries(
         getString(3),
       )
     }
-    val queryBinder: (PreparedStatement.() -> Unit)? = {
+    return driver.queryMany(sql, rowReader) {
       setString(1, crosstab_param1)
     }
-    return processor.invoke(sql, rowReader, queryBinder)
   }
 
-  override fun <T : Any> getUserSettingsPivot(crosstab_param1: String, mapper: (
-    user_id: Int?,
-    setting1: String?,
-    setting2: String?,
-  ) -> T): Many<T> = getUserSettingsPivot(crosstab_param1, mapper, driver::queryMany)
-
-  private fun <T : Any, Return> getUserSettingsByCategory(
+  override fun <T : Any> getUserSettingsByCategory(
     crosstab_param1: String,
     crosstab_param2: String,
     mapper: (
@@ -312,8 +283,7 @@ public class PostgresQueries(
       category2: Int?,
       category3: Int?,
     ) -> T,
-    processor: ManyProcessor<T, Return>,
-  ): Return {
+  ): Many<T> {
     val sql = """
         |SELECT row_name, category1, category2, category3
         |FROM crosstab(?, ?) AS ct(row_name text, category1 int, category2 int, category3 int)
@@ -326,21 +296,9 @@ public class PostgresQueries(
         getInt(4).takeUnless { wasNull() },
       )
     }
-    val queryBinder: (PreparedStatement.() -> Unit)? = {
+    return driver.queryMany(sql, rowReader) {
       setString(1, crosstab_param1)
       setString(2, crosstab_param2)
     }
-    return processor.invoke(sql, rowReader, queryBinder)
   }
-
-  override fun <T : Any> getUserSettingsByCategory(
-    crosstab_param1: String,
-    crosstab_param2: String,
-    mapper: (
-      row_name: String?,
-      category1: Int?,
-      category2: Int?,
-      category3: Int?,
-    ) -> T,
-  ): Many<T> = getUserSettingsByCategory(crosstab_param1, crosstab_param2, mapper, driver::queryMany)
 }

@@ -1,14 +1,11 @@
 package norm.generator
 
-import com.squareup.kotlinpoet.ClassName
 import com.squareup.kotlinpoet.CodeBlock
 import com.squareup.kotlinpoet.FunSpec
 import com.squareup.kotlinpoet.INT
 import com.squareup.kotlinpoet.INT_ARRAY
 import com.squareup.kotlinpoet.KModifier
-import com.squareup.kotlinpoet.ParameterizedTypeName.Companion.parameterizedBy
 import com.squareup.kotlinpoet.TypeSpec
-import com.squareup.kotlinpoet.TypeVariableName
 import java.sql.PreparedStatement
 import java.sql.ResultSet
 
@@ -52,71 +49,68 @@ private fun TypeSpec.Builder.addOneImplementation(statement: SqlStatement) {
 /**
  * Generates the implementation for a `:many` query.
  *
- * Uses a helper pattern to enable code sharing between `Many<T>` and `Query<T>` variants.
- *
- * This generates:
- * 1. A private helper function that takes a block parameter to decide which driver method to call
- * 2. A public `Many` variant that calls the helper with `driver::queryMany`
- * 3. If eligible, a public `Query` variant that calls the helper with `driver::dynamic`
+ * The `Many` method calls `driver.queryMany`. A dynamic-eligible query also gets a `Query` method that calls
+ * `driver.dynamic`, and both methods map rows through one private function named after the query.
  */
 private fun TypeSpec.Builder.addManyImplementation(statement: SqlStatement) {
   val resultRow = statement.resultRowShape.requireMapped(statement.command)
-  val mapperReturnType = resultRow.mapperReturnType
-  val returnTypeVariable = TypeVariableName("Return")
-  // 1. Private helper function
-  val helperFunction = mapperFunction(statement)
-    .addModifiers(KModifier.PRIVATE)
-    .addTypeVariable(returnTypeVariable)
-    .addParameter(
-      "processor",
-      MANY_PROCESSOR.parameterizedBy(mapperReturnType, returnTypeVariable),
-    )
-    .returns(returnTypeVariable)
+  if (statement.canBeDynamic) addFunction(buildRowMapperFunction(statement, resultRow))
+  val manyFunction = mapperFunction(statement)
+    .addModifiers(KModifier.OVERRIDE)
     .addStatement("val sql = %S", statement.sql)
+    .addManyRowReader(statement, resultRow)
     .apply {
-      addRowReader(resultRow)
       if (statement.parameterBindings.isNotEmpty()) {
-        beginControlFlow(
-          "val queryBinder: (%T.() -> %T)? = {",
-          PreparedStatement::class,
-          Unit::class,
-        )
+        beginControlFlow("return driver.queryMany(sql, rowReader) {")
         for (block in bindStatements(statement)) addCode("%L\n", block)
         endControlFlow()
-        addStatement("return processor.invoke(sql, rowReader, queryBinder)")
       } else {
-        addStatement("return processor.invoke(sql, rowReader, null)")
+        addStatement("return driver.queryMany(sql, rowReader)")
       }
     }
     .build()
-  addFunction(helperFunction)
-  // 2. Public Many variant: override fun <T : Any> queryName(mapper: ...) -> Many<T>
-  val manyFunction = mapperFunction(statement)
-    .addModifiers(KModifier.OVERRIDE)
-    .apply {
-      val args = (
-        statement.parameters.indices.map { CodeBlock.of("%N", statement.getParameterName(it)) } + listOf(
-          CodeBlock.of("%N", MAPPER_PARAMETER_NAME),
-          CodeBlock.of("driver::queryMany"),
-        )
-        ).joinToString(", ")
-      addStatement("return %N($args)", statement.name)
-    }
-    .build()
   addFunction(manyFunction)
-  // 3. If eligible, public Query variant: override fun <T : Any> queryNameDynamically(mapper: ...) -> Query<T>
   if (statement.canBeDynamic) {
     val dynamicFunction = dynamicFunction(statement)
       .addModifiers(KModifier.OVERRIDE)
-      .addStatement(
-        "return %N(%N) { sql, rowReader, _ -> driver.dynamic(sql, rowReader) }",
-        statement.name,
-        MAPPER_PARAMETER_NAME,
-      )
+      .addStatement("val sql = %S", statement.sql)
+      .addManyRowReader(statement, resultRow)
+      .addStatement("return driver.dynamic(sql, rowReader)")
       .build()
     addFunction(dynamicFunction)
   }
 }
+
+/**
+ * Builds the private function that maps the current row of a `resultSet` through the mapper of a dynamic-eligible
+ * `:many` query.
+ */
+private fun buildRowMapperFunction(statement: SqlStatement, resultRow: ReturnType.Mapped): FunSpec = FunSpec
+  .builder(statement.name)
+  .addModifiers(KModifier.PRIVATE)
+  .addTypeVariable(resultRow.mapperReturnType)
+  .addParameter(RESULT_SET_PARAMETER_NAME, ResultSet::class)
+  .addParameter(resultRow.mapperParameter)
+  .returns(resultRow.mapperReturnType)
+  .beginControlFlow("return %N.run", RESULT_SET_PARAMETER_NAME)
+  .addCode("%L\n", mapperInvocation(resultRow.reads))
+  .endControlFlow()
+  .build()
+
+/**
+ * Declares the `rowReader` local of a `:many` query, delegating to [buildRowMapperFunction] when the query has a
+ * dynamic variant.
+ */
+private fun FunSpec.Builder.addManyRowReader(statement: SqlStatement, resultRow: ReturnType.Mapped): FunSpec.Builder =
+  apply {
+    if (statement.canBeDynamic) {
+      beginControlFlow("val rowReader: %T.() -> %T = {", ResultSet::class, resultRow.mapperReturnType)
+      addStatement("%N(this, %N)", statement.name, MAPPER_PARAMETER_NAME)
+      endControlFlow()
+    } else {
+      addRowReader(resultRow)
+    }
+  }
 
 /**
  * Generates the implementation for an `:exec` or `:execrows` query.
@@ -268,7 +262,7 @@ private fun buildBatchWithReturn(statement: SqlStatement, batchSql: String): Fun
     endControlFlow()
   }.build()
 
-private val MANY_PROCESSOR = ClassName(RUNTIME_PACKAGE, "ManyProcessor")
+private const val RESULT_SET_PARAMETER_NAME = "resultSet"
 
 /**
  * Produces a [CodeBlock] per JDBC bind position that sets the parameter on the [PreparedStatement].

@@ -4,7 +4,6 @@ import com.example.CalendarDate
 import com.example.CustomMood
 import com.example.JsonData
 import com.example.UserPreferences
-import java.sql.PreparedStatement
 import java.sql.ResultSet
 import java.sql.SQLException
 import java.sql.Types
@@ -21,7 +20,6 @@ import kotlin.collections.Iterable
 import kotlin.jvm.Throws
 import norm.ColumnAdapter
 import norm.Many
-import norm.ManyProcessor
 import norm.NormDriver
 import norm.RollbackException
 import norm.TransactionScope
@@ -209,12 +207,11 @@ public class PostgresQueries(
     }
   }
 
-  private fun <T : Any, Return> updatePreferences(
+  override fun <T : Any> updatePreferences(
     preferences: UserPreferences,
     id: Int,
     mapper: (id: Int, old_preferences: UserPreferences) -> T,
-    processor: ManyProcessor<T, Return>,
-  ): Return {
+  ): Many<T> {
     val sql = """
         |UPDATE users SET preferences = ? WHERE id = ?
         |RETURNING id, preferences AS old_preferences
@@ -225,24 +222,13 @@ public class PostgresQueries(
         usersPreferencesAdapter.decode(getString(2)),
       )
     }
-    val queryBinder: (PreparedStatement.() -> Unit)? = {
+    return driver.queryMany(sql, rowReader) {
       setObject(1, usersPreferencesAdapter.encode(preferences), Types.OTHER)
       setInt(2, id)
     }
-    return processor.invoke(sql, rowReader, queryBinder)
   }
 
-  override fun <T : Any> updatePreferences(
-    preferences: UserPreferences,
-    id: Int,
-    mapper: (id: Int, old_preferences: UserPreferences) -> T,
-  ): Many<T> = updatePreferences(preferences, id, mapper, driver::queryMany)
-
-  private fun <T : Any, Return> duplicateUserReturningAliasedPreferences(
-    id: Int,
-    mapper: (id: Int, duplicated_preferences: UserPreferences) -> T,
-    processor: ManyProcessor<T, Return>,
-  ): Return {
+  override fun <T : Any> duplicateUserReturningAliasedPreferences(id: Int, mapper: (id: Int, duplicated_preferences: UserPreferences) -> T): Many<T> {
     val sql = """
         |INSERT INTO users (email, age, current_mood, metadata, preferences)
         |SELECT email, age, current_mood, metadata, preferences FROM users WHERE id = ?
@@ -254,13 +240,10 @@ public class PostgresQueries(
         usersPreferencesAdapter.decode(getString(2)),
       )
     }
-    val queryBinder: (PreparedStatement.() -> Unit)? = {
+    return driver.queryMany(sql, rowReader) {
       setInt(1, id)
     }
-    return processor.invoke(sql, rowReader, queryBinder)
   }
-
-  override fun <T : Any> duplicateUserReturningAliasedPreferences(id: Int, mapper: (id: Int, duplicated_preferences: UserPreferences) -> T): Many<T> = duplicateUserReturningAliasedPreferences(id, mapper, driver::queryMany)
 
   @Throws(SQLException::class)
   override fun <T : Any> getScheduleById(id: Int, mapper: (

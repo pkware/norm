@@ -23,7 +23,10 @@ internal class BindingQuery<RowType>(
   private val positionalArguments = mutableListOf<Any?>()
   private val namedArguments = mutableMapOf<String, Any?>()
 
-  override fun single(): RowType = performQuery(normDriver::queryOne)
+  override fun single(): RowType {
+    val (jdbcSql, binder) = prepare()
+    return normDriver.queryOne(jdbcSql, rowReader, binder)
+  }
 
   override fun append(sql: String): Query<RowType> {
     sqlBuilder.append(sql)
@@ -53,15 +56,12 @@ internal class BindingQuery<RowType>(
 
   override fun firstOrNull() = many().firstOrNull()
 
-  private fun many(): Many<RowType> = performQuery(normDriver::queryMany)
+  private fun many(): Many<RowType> {
+    val (jdbcSql, binder) = prepare()
+    return normDriver.queryMany(jdbcSql, rowReader, binder)
+  }
 
-  private fun <T> performQuery(
-    driverMethod: (
-      sql: String,
-      rowReader: (ResultSet) -> RowType,
-      queryBinder: (PreparedStatement.() -> Unit)?,
-    ) -> T,
-  ): T {
+  private fun prepare(): Pair<String, PreparedStatement.() -> Unit> {
     val sql = sqlBuilder.toString()
     val jdbcSql: String
     val arguments: List<Any?>
@@ -76,7 +76,7 @@ internal class BindingQuery<RowType>(
       arguments = substituted.arguments
     }
 
-    return driverMethod(jdbcSql, rowReader) {
+    return jdbcSql to {
       arguments.forEachIndexed { index, value ->
         if (value != null) {
           setObject(index + 1, value)

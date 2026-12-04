@@ -10,7 +10,6 @@ import kotlin.String
 import kotlin.Unit
 import kotlin.jvm.Throws
 import norm.Many
-import norm.ManyProcessor
 import norm.NormDriver
 import norm.Query
 import norm.RollbackException
@@ -37,18 +36,26 @@ public class PostgresQueries(
   )
   override fun <R> transactionWithResult(readOnly: Boolean, body: TransactionScope.() -> R): R = connectionProvider.transactionWithResult(readOnly, body)
 
-  private fun <T : Any, Return> listAuthors(mapper: (id: Int, name: String) -> T, processor: ManyProcessor<T, Return>): Return {
-    val sql = "SELECT * FROM author ORDER BY id"
-    val rowReader: ResultSet.() -> T = {
-      mapper(
-        getInt(1),
-        getString(2),
-      )
-    }
-    return processor.invoke(sql, rowReader, null)
+  private fun <T : Any> listAuthors(resultSet: ResultSet, mapper: (id: Int, name: String) -> T): T = resultSet.run {
+    mapper(
+      getInt(1),
+      getString(2),
+    )
   }
 
-  override fun <T : Any> listAuthors(mapper: (id: Int, name: String) -> T): Many<T> = listAuthors(mapper, driver::queryMany)
+  override fun <T : Any> listAuthors(mapper: (id: Int, name: String) -> T): Many<T> {
+    val sql = "SELECT * FROM author ORDER BY id"
+    val rowReader: ResultSet.() -> T = {
+      listAuthors(this, mapper)
+    }
+    return driver.queryMany(sql, rowReader)
+  }
 
-  override fun <T : Any> listAuthorsDynamically(mapper: (id: Int, name: String) -> T): Query<T> = listAuthors(mapper) { sql, rowReader, _ -> driver.dynamic(sql, rowReader) }
+  override fun <T : Any> listAuthorsDynamically(mapper: (id: Int, name: String) -> T): Query<T> {
+    val sql = "SELECT * FROM author ORDER BY id"
+    val rowReader: ResultSet.() -> T = {
+      listAuthors(this, mapper)
+    }
+    return driver.dynamic(sql, rowReader)
+  }
 }

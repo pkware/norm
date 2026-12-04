@@ -1,7 +1,6 @@
 package example
 
 import java.sql.Blob
-import java.sql.PreparedStatement
 import java.sql.ResultSet
 import java.sql.SQLException
 import java.sql.Types
@@ -26,7 +25,6 @@ import kotlin.collections.Iterable
 import kotlin.jvm.Throws
 import norm.ColumnAdapter
 import norm.Many
-import norm.ManyProcessor
 import norm.NormDriver
 import norm.RollbackException
 import norm.TransactionScope
@@ -167,29 +165,25 @@ public class PostgresQueries(
     }
   }
 
-  private fun <T : Any, Return> listUsersByAge(
-    age: PositiveInteger,
-    mapper: (
-      id: Int,
-      email: Email,
-      work_email: WorkEmail?,
-      age: PositiveInteger?,
-      zip_code: UsPostalCode?,
-      current_mood: Mood,
-      previous_mood: Mood?,
-      past_moods: Array<Mood?>?,
-      scores: Array<PositiveInteger?>?,
-      placed_at: OrderPlacedAt,
-      external_ref: ExternalReference?,
-      preferred_date: PreferredDate?,
-      opening_time: OpeningTime?,
-      meeting_time_tz: MeetingTimeTz?,
-      created_at_local: CreatedAtLocal?,
-      large_object_ref: LargeObjectRef?,
-      thumbnail: Thumbnail?,
-    ) -> T,
-    processor: ManyProcessor<T, Return>,
-  ): Return {
+  override fun <T : Any> listUsersByAge(age: PositiveInteger, mapper: (
+    id: Int,
+    email: Email,
+    work_email: WorkEmail?,
+    age: PositiveInteger?,
+    zip_code: UsPostalCode?,
+    current_mood: Mood,
+    previous_mood: Mood?,
+    past_moods: Array<Mood?>?,
+    scores: Array<PositiveInteger?>?,
+    placed_at: OrderPlacedAt,
+    external_ref: ExternalReference?,
+    preferred_date: PreferredDate?,
+    opening_time: OpeningTime?,
+    meeting_time_tz: MeetingTimeTz?,
+    created_at_local: CreatedAtLocal?,
+    large_object_ref: LargeObjectRef?,
+    thumbnail: Thumbnail?,
+  ) -> T): Many<T> {
     val sql = "SELECT * FROM users WHERE age > ?"
     val rowReader: ResultSet.() -> T = {
       mapper(
@@ -212,13 +206,12 @@ public class PostgresQueries(
         getBytes(17)?.let { thumbnailAdapter.decode(it) },
       )
     }
-    val queryBinder: (PreparedStatement.() -> Unit)? = {
+    return driver.queryMany(sql, rowReader) {
       setInt(1, positiveIntegerAdapter.encode(age))
     }
-    return processor.invoke(sql, rowReader, queryBinder)
   }
 
-  override fun <T : Any> listUsersByAge(age: PositiveInteger, mapper: (
+  override fun <T : Any> getUsersByZipCode(zip_code: UsPostalCode, mapper: (
     id: Int,
     email: Email,
     work_email: WorkEmail?,
@@ -236,31 +229,7 @@ public class PostgresQueries(
     created_at_local: CreatedAtLocal?,
     large_object_ref: LargeObjectRef?,
     thumbnail: Thumbnail?,
-  ) -> T): Many<T> = listUsersByAge(age, mapper, driver::queryMany)
-
-  private fun <T : Any, Return> getUsersByZipCode(
-    zip_code: UsPostalCode,
-    mapper: (
-      id: Int,
-      email: Email,
-      work_email: WorkEmail?,
-      age: PositiveInteger?,
-      zip_code: UsPostalCode?,
-      current_mood: Mood,
-      previous_mood: Mood?,
-      past_moods: Array<Mood?>?,
-      scores: Array<PositiveInteger?>?,
-      placed_at: OrderPlacedAt,
-      external_ref: ExternalReference?,
-      preferred_date: PreferredDate?,
-      opening_time: OpeningTime?,
-      meeting_time_tz: MeetingTimeTz?,
-      created_at_local: CreatedAtLocal?,
-      large_object_ref: LargeObjectRef?,
-      thumbnail: Thumbnail?,
-    ) -> T,
-    processor: ManyProcessor<T, Return>,
-  ): Return {
+  ) -> T): Many<T> {
     val sql = "SELECT * FROM users WHERE zip_code = ?"
     val rowReader: ResultSet.() -> T = {
       mapper(
@@ -283,13 +252,12 @@ public class PostgresQueries(
         getBytes(17)?.let { thumbnailAdapter.decode(it) },
       )
     }
-    val queryBinder: (PreparedStatement.() -> Unit)? = {
+    return driver.queryMany(sql, rowReader) {
       setString(1, usPostalCodeAdapter.encode(zip_code))
     }
-    return processor.invoke(sql, rowReader, queryBinder)
   }
 
-  override fun <T : Any> getUsersByZipCode(zip_code: UsPostalCode, mapper: (
+  override fun <T : Any> getUsersByMood(current_mood: Mood, mapper: (
     id: Int,
     email: Email,
     work_email: WorkEmail?,
@@ -307,31 +275,7 @@ public class PostgresQueries(
     created_at_local: CreatedAtLocal?,
     large_object_ref: LargeObjectRef?,
     thumbnail: Thumbnail?,
-  ) -> T): Many<T> = getUsersByZipCode(zip_code, mapper, driver::queryMany)
-
-  private fun <T : Any, Return> getUsersByMood(
-    current_mood: Mood,
-    mapper: (
-      id: Int,
-      email: Email,
-      work_email: WorkEmail?,
-      age: PositiveInteger?,
-      zip_code: UsPostalCode?,
-      current_mood: Mood,
-      previous_mood: Mood?,
-      past_moods: Array<Mood?>?,
-      scores: Array<PositiveInteger?>?,
-      placed_at: OrderPlacedAt,
-      external_ref: ExternalReference?,
-      preferred_date: PreferredDate?,
-      opening_time: OpeningTime?,
-      meeting_time_tz: MeetingTimeTz?,
-      created_at_local: CreatedAtLocal?,
-      large_object_ref: LargeObjectRef?,
-      thumbnail: Thumbnail?,
-    ) -> T,
-    processor: ManyProcessor<T, Return>,
-  ): Return {
+  ) -> T): Many<T> {
     val sql = "SELECT * FROM users WHERE current_mood = ?"
     val rowReader: ResultSet.() -> T = {
       mapper(
@@ -354,13 +298,12 @@ public class PostgresQueries(
         getBytes(17)?.let { thumbnailAdapter.decode(it) },
       )
     }
-    val queryBinder: (PreparedStatement.() -> Unit)? = {
+    return driver.queryMany(sql, rowReader) {
       setObject(1, moodAdapter.encode(current_mood), Types.OTHER)
     }
-    return processor.invoke(sql, rowReader, queryBinder)
   }
 
-  override fun <T : Any> getUsersByMood(current_mood: Mood, mapper: (
+  override fun <T : Any> getUsersPlacedAfter(placed_at: OrderPlacedAt, mapper: (
     id: Int,
     email: Email,
     work_email: WorkEmail?,
@@ -378,31 +321,7 @@ public class PostgresQueries(
     created_at_local: CreatedAtLocal?,
     large_object_ref: LargeObjectRef?,
     thumbnail: Thumbnail?,
-  ) -> T): Many<T> = getUsersByMood(current_mood, mapper, driver::queryMany)
-
-  private fun <T : Any, Return> getUsersPlacedAfter(
-    placed_at: OrderPlacedAt,
-    mapper: (
-      id: Int,
-      email: Email,
-      work_email: WorkEmail?,
-      age: PositiveInteger?,
-      zip_code: UsPostalCode?,
-      current_mood: Mood,
-      previous_mood: Mood?,
-      past_moods: Array<Mood?>?,
-      scores: Array<PositiveInteger?>?,
-      placed_at: OrderPlacedAt,
-      external_ref: ExternalReference?,
-      preferred_date: PreferredDate?,
-      opening_time: OpeningTime?,
-      meeting_time_tz: MeetingTimeTz?,
-      created_at_local: CreatedAtLocal?,
-      large_object_ref: LargeObjectRef?,
-      thumbnail: Thumbnail?,
-    ) -> T,
-    processor: ManyProcessor<T, Return>,
-  ): Return {
+  ) -> T): Many<T> {
     val sql = "SELECT * FROM users WHERE placed_at > ?"
     val rowReader: ResultSet.() -> T = {
       mapper(
@@ -425,31 +344,10 @@ public class PostgresQueries(
         getBytes(17)?.let { thumbnailAdapter.decode(it) },
       )
     }
-    val queryBinder: (PreparedStatement.() -> Unit)? = {
+    return driver.queryMany(sql, rowReader) {
       setObject(1, OffsetDateTime.ofInstant(orderPlacedAtAdapter.encode(placed_at), ZoneOffset.UTC))
     }
-    return processor.invoke(sql, rowReader, queryBinder)
   }
-
-  override fun <T : Any> getUsersPlacedAfter(placed_at: OrderPlacedAt, mapper: (
-    id: Int,
-    email: Email,
-    work_email: WorkEmail?,
-    age: PositiveInteger?,
-    zip_code: UsPostalCode?,
-    current_mood: Mood,
-    previous_mood: Mood?,
-    past_moods: Array<Mood?>?,
-    scores: Array<PositiveInteger?>?,
-    placed_at: OrderPlacedAt,
-    external_ref: ExternalReference?,
-    preferred_date: PreferredDate?,
-    opening_time: OpeningTime?,
-    meeting_time_tz: MeetingTimeTz?,
-    created_at_local: CreatedAtLocal?,
-    large_object_ref: LargeObjectRef?,
-    thumbnail: Thumbnail?,
-  ) -> T): Many<T> = getUsersPlacedAfter(placed_at, mapper, driver::queryMany)
 
   @Throws(SQLException::class)
   override fun <T : Any> getUserByExternalReference(external_ref: ExternalReference, mapper: (
@@ -498,29 +396,25 @@ public class PostgresQueries(
     }
   }
 
-  private fun <T : Any, Return> getUsersByPreferredDate(
-    preferred_date: PreferredDate,
-    mapper: (
-      id: Int,
-      email: Email,
-      work_email: WorkEmail?,
-      age: PositiveInteger?,
-      zip_code: UsPostalCode?,
-      current_mood: Mood,
-      previous_mood: Mood?,
-      past_moods: Array<Mood?>?,
-      scores: Array<PositiveInteger?>?,
-      placed_at: OrderPlacedAt,
-      external_ref: ExternalReference?,
-      preferred_date: PreferredDate?,
-      opening_time: OpeningTime?,
-      meeting_time_tz: MeetingTimeTz?,
-      created_at_local: CreatedAtLocal?,
-      large_object_ref: LargeObjectRef?,
-      thumbnail: Thumbnail?,
-    ) -> T,
-    processor: ManyProcessor<T, Return>,
-  ): Return {
+  override fun <T : Any> getUsersByPreferredDate(preferred_date: PreferredDate, mapper: (
+    id: Int,
+    email: Email,
+    work_email: WorkEmail?,
+    age: PositiveInteger?,
+    zip_code: UsPostalCode?,
+    current_mood: Mood,
+    previous_mood: Mood?,
+    past_moods: Array<Mood?>?,
+    scores: Array<PositiveInteger?>?,
+    placed_at: OrderPlacedAt,
+    external_ref: ExternalReference?,
+    preferred_date: PreferredDate?,
+    opening_time: OpeningTime?,
+    meeting_time_tz: MeetingTimeTz?,
+    created_at_local: CreatedAtLocal?,
+    large_object_ref: LargeObjectRef?,
+    thumbnail: Thumbnail?,
+  ) -> T): Many<T> {
     val sql = "SELECT * FROM users WHERE preferred_date = ?"
     val rowReader: ResultSet.() -> T = {
       mapper(
@@ -543,13 +437,12 @@ public class PostgresQueries(
         getBytes(17)?.let { thumbnailAdapter.decode(it) },
       )
     }
-    val queryBinder: (PreparedStatement.() -> Unit)? = {
+    return driver.queryMany(sql, rowReader) {
       setObject(1, preferredDateAdapter.encode(preferred_date))
     }
-    return processor.invoke(sql, rowReader, queryBinder)
   }
 
-  override fun <T : Any> getUsersByPreferredDate(preferred_date: PreferredDate, mapper: (
+  override fun <T : Any> getUsersByOpeningTime(opening_time: OpeningTime, mapper: (
     id: Int,
     email: Email,
     work_email: WorkEmail?,
@@ -567,31 +460,7 @@ public class PostgresQueries(
     created_at_local: CreatedAtLocal?,
     large_object_ref: LargeObjectRef?,
     thumbnail: Thumbnail?,
-  ) -> T): Many<T> = getUsersByPreferredDate(preferred_date, mapper, driver::queryMany)
-
-  private fun <T : Any, Return> getUsersByOpeningTime(
-    opening_time: OpeningTime,
-    mapper: (
-      id: Int,
-      email: Email,
-      work_email: WorkEmail?,
-      age: PositiveInteger?,
-      zip_code: UsPostalCode?,
-      current_mood: Mood,
-      previous_mood: Mood?,
-      past_moods: Array<Mood?>?,
-      scores: Array<PositiveInteger?>?,
-      placed_at: OrderPlacedAt,
-      external_ref: ExternalReference?,
-      preferred_date: PreferredDate?,
-      opening_time: OpeningTime?,
-      meeting_time_tz: MeetingTimeTz?,
-      created_at_local: CreatedAtLocal?,
-      large_object_ref: LargeObjectRef?,
-      thumbnail: Thumbnail?,
-    ) -> T,
-    processor: ManyProcessor<T, Return>,
-  ): Return {
+  ) -> T): Many<T> {
     val sql = "SELECT * FROM users WHERE opening_time = ?"
     val rowReader: ResultSet.() -> T = {
       mapper(
@@ -614,13 +483,12 @@ public class PostgresQueries(
         getBytes(17)?.let { thumbnailAdapter.decode(it) },
       )
     }
-    val queryBinder: (PreparedStatement.() -> Unit)? = {
+    return driver.queryMany(sql, rowReader) {
       setObject(1, openingTimeAdapter.encode(opening_time))
     }
-    return processor.invoke(sql, rowReader, queryBinder)
   }
 
-  override fun <T : Any> getUsersByOpeningTime(opening_time: OpeningTime, mapper: (
+  override fun <T : Any> getUsersByMeetingTimeTz(meeting_time_tz: MeetingTimeTz, mapper: (
     id: Int,
     email: Email,
     work_email: WorkEmail?,
@@ -638,31 +506,7 @@ public class PostgresQueries(
     created_at_local: CreatedAtLocal?,
     large_object_ref: LargeObjectRef?,
     thumbnail: Thumbnail?,
-  ) -> T): Many<T> = getUsersByOpeningTime(opening_time, mapper, driver::queryMany)
-
-  private fun <T : Any, Return> getUsersByMeetingTimeTz(
-    meeting_time_tz: MeetingTimeTz,
-    mapper: (
-      id: Int,
-      email: Email,
-      work_email: WorkEmail?,
-      age: PositiveInteger?,
-      zip_code: UsPostalCode?,
-      current_mood: Mood,
-      previous_mood: Mood?,
-      past_moods: Array<Mood?>?,
-      scores: Array<PositiveInteger?>?,
-      placed_at: OrderPlacedAt,
-      external_ref: ExternalReference?,
-      preferred_date: PreferredDate?,
-      opening_time: OpeningTime?,
-      meeting_time_tz: MeetingTimeTz?,
-      created_at_local: CreatedAtLocal?,
-      large_object_ref: LargeObjectRef?,
-      thumbnail: Thumbnail?,
-    ) -> T,
-    processor: ManyProcessor<T, Return>,
-  ): Return {
+  ) -> T): Many<T> {
     val sql = "SELECT * FROM users WHERE meeting_time_tz = ?"
     val rowReader: ResultSet.() -> T = {
       mapper(
@@ -685,13 +529,12 @@ public class PostgresQueries(
         getBytes(17)?.let { thumbnailAdapter.decode(it) },
       )
     }
-    val queryBinder: (PreparedStatement.() -> Unit)? = {
+    return driver.queryMany(sql, rowReader) {
       setObject(1, meetingTimeTzAdapter.encode(meeting_time_tz))
     }
-    return processor.invoke(sql, rowReader, queryBinder)
   }
 
-  override fun <T : Any> getUsersByMeetingTimeTz(meeting_time_tz: MeetingTimeTz, mapper: (
+  override fun <T : Any> getUsersByCreatedAtLocal(created_at_local: CreatedAtLocal, mapper: (
     id: Int,
     email: Email,
     work_email: WorkEmail?,
@@ -709,31 +552,7 @@ public class PostgresQueries(
     created_at_local: CreatedAtLocal?,
     large_object_ref: LargeObjectRef?,
     thumbnail: Thumbnail?,
-  ) -> T): Many<T> = getUsersByMeetingTimeTz(meeting_time_tz, mapper, driver::queryMany)
-
-  private fun <T : Any, Return> getUsersByCreatedAtLocal(
-    created_at_local: CreatedAtLocal,
-    mapper: (
-      id: Int,
-      email: Email,
-      work_email: WorkEmail?,
-      age: PositiveInteger?,
-      zip_code: UsPostalCode?,
-      current_mood: Mood,
-      previous_mood: Mood?,
-      past_moods: Array<Mood?>?,
-      scores: Array<PositiveInteger?>?,
-      placed_at: OrderPlacedAt,
-      external_ref: ExternalReference?,
-      preferred_date: PreferredDate?,
-      opening_time: OpeningTime?,
-      meeting_time_tz: MeetingTimeTz?,
-      created_at_local: CreatedAtLocal?,
-      large_object_ref: LargeObjectRef?,
-      thumbnail: Thumbnail?,
-    ) -> T,
-    processor: ManyProcessor<T, Return>,
-  ): Return {
+  ) -> T): Many<T> {
     val sql = "SELECT * FROM users WHERE created_at_local = ?"
     val rowReader: ResultSet.() -> T = {
       mapper(
@@ -756,13 +575,12 @@ public class PostgresQueries(
         getBytes(17)?.let { thumbnailAdapter.decode(it) },
       )
     }
-    val queryBinder: (PreparedStatement.() -> Unit)? = {
+    return driver.queryMany(sql, rowReader) {
       setObject(1, createdAtLocalAdapter.encode(created_at_local))
     }
-    return processor.invoke(sql, rowReader, queryBinder)
   }
 
-  override fun <T : Any> getUsersByCreatedAtLocal(created_at_local: CreatedAtLocal, mapper: (
+  override fun <T : Any> getUsersByLargeObjectRef(large_object_ref: LargeObjectRef, mapper: (
     id: Int,
     email: Email,
     work_email: WorkEmail?,
@@ -780,31 +598,7 @@ public class PostgresQueries(
     created_at_local: CreatedAtLocal?,
     large_object_ref: LargeObjectRef?,
     thumbnail: Thumbnail?,
-  ) -> T): Many<T> = getUsersByCreatedAtLocal(created_at_local, mapper, driver::queryMany)
-
-  private fun <T : Any, Return> getUsersByLargeObjectRef(
-    large_object_ref: LargeObjectRef,
-    mapper: (
-      id: Int,
-      email: Email,
-      work_email: WorkEmail?,
-      age: PositiveInteger?,
-      zip_code: UsPostalCode?,
-      current_mood: Mood,
-      previous_mood: Mood?,
-      past_moods: Array<Mood?>?,
-      scores: Array<PositiveInteger?>?,
-      placed_at: OrderPlacedAt,
-      external_ref: ExternalReference?,
-      preferred_date: PreferredDate?,
-      opening_time: OpeningTime?,
-      meeting_time_tz: MeetingTimeTz?,
-      created_at_local: CreatedAtLocal?,
-      large_object_ref: LargeObjectRef?,
-      thumbnail: Thumbnail?,
-    ) -> T,
-    processor: ManyProcessor<T, Return>,
-  ): Return {
+  ) -> T): Many<T> {
     val sql = "SELECT * FROM users WHERE large_object_ref = ?"
     val rowReader: ResultSet.() -> T = {
       mapper(
@@ -827,13 +621,12 @@ public class PostgresQueries(
         getBytes(17)?.let { thumbnailAdapter.decode(it) },
       )
     }
-    val queryBinder: (PreparedStatement.() -> Unit)? = {
+    return driver.queryMany(sql, rowReader) {
       setBlob(1, largeObjectRefAdapter.encode(large_object_ref))
     }
-    return processor.invoke(sql, rowReader, queryBinder)
   }
 
-  override fun <T : Any> getUsersByLargeObjectRef(large_object_ref: LargeObjectRef, mapper: (
+  override fun <T : Any> getUsersByThumbnail(thumbnail: Thumbnail, mapper: (
     id: Int,
     email: Email,
     work_email: WorkEmail?,
@@ -851,31 +644,7 @@ public class PostgresQueries(
     created_at_local: CreatedAtLocal?,
     large_object_ref: LargeObjectRef?,
     thumbnail: Thumbnail?,
-  ) -> T): Many<T> = getUsersByLargeObjectRef(large_object_ref, mapper, driver::queryMany)
-
-  private fun <T : Any, Return> getUsersByThumbnail(
-    thumbnail: Thumbnail,
-    mapper: (
-      id: Int,
-      email: Email,
-      work_email: WorkEmail?,
-      age: PositiveInteger?,
-      zip_code: UsPostalCode?,
-      current_mood: Mood,
-      previous_mood: Mood?,
-      past_moods: Array<Mood?>?,
-      scores: Array<PositiveInteger?>?,
-      placed_at: OrderPlacedAt,
-      external_ref: ExternalReference?,
-      preferred_date: PreferredDate?,
-      opening_time: OpeningTime?,
-      meeting_time_tz: MeetingTimeTz?,
-      created_at_local: CreatedAtLocal?,
-      large_object_ref: LargeObjectRef?,
-      thumbnail: Thumbnail?,
-    ) -> T,
-    processor: ManyProcessor<T, Return>,
-  ): Return {
+  ) -> T): Many<T> {
     val sql = "SELECT * FROM users WHERE thumbnail = ?"
     val rowReader: ResultSet.() -> T = {
       mapper(
@@ -898,31 +667,10 @@ public class PostgresQueries(
         getBytes(17)?.let { thumbnailAdapter.decode(it) },
       )
     }
-    val queryBinder: (PreparedStatement.() -> Unit)? = {
+    return driver.queryMany(sql, rowReader) {
       setBytes(1, thumbnailAdapter.encode(thumbnail))
     }
-    return processor.invoke(sql, rowReader, queryBinder)
   }
-
-  override fun <T : Any> getUsersByThumbnail(thumbnail: Thumbnail, mapper: (
-    id: Int,
-    email: Email,
-    work_email: WorkEmail?,
-    age: PositiveInteger?,
-    zip_code: UsPostalCode?,
-    current_mood: Mood,
-    previous_mood: Mood?,
-    past_moods: Array<Mood?>?,
-    scores: Array<PositiveInteger?>?,
-    placed_at: OrderPlacedAt,
-    external_ref: ExternalReference?,
-    preferred_date: PreferredDate?,
-    opening_time: OpeningTime?,
-    meeting_time_tz: MeetingTimeTz?,
-    created_at_local: CreatedAtLocal?,
-    large_object_ref: LargeObjectRef?,
-    thumbnail: Thumbnail?,
-  ) -> T): Many<T> = getUsersByThumbnail(thumbnail, mapper, driver::queryMany)
 
   @Throws(SQLException::class)
   override fun createUser(
