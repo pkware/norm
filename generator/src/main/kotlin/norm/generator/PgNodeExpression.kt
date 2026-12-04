@@ -79,11 +79,10 @@ internal sealed interface PgNodeExpression {
    *   holds for every multi-column row-comparison form (the `BOOLEXPR` shape has no top-level
    *   `:args`; the `ROWCOMPAREEXPR` shape uses `:largs`/`:rargs` and parses to [Unknown] anyway).
    *   Extracted regardless of `subLinkType` — see [PgNodeExpressionParser]'s `parseSubLink`.
-   * @property subselectBlock The raw `{QUERY ...}` text of the sublink's `:subselect`, verbatim,
-   *   `null` when absent (malformed input, or a node-tree shape this parser does not model). Used
+   * @property subselectBlock The `QUERY` node of the sublink's `:subselect`, `null` when absent. Used
    *   by [NodeTreeNullabilityAnalyzer] to recursively analyze an `ANY_SUBLINK`'s (`IN`/`= ANY`) or
    *   `ALL_SUBLINK`'s (`x op ALL (...)`) subquery body for the "exactly one non-null output column"
-   *   leg of its nullability rule — see that class's `SubLink` branch. Kept as raw text because
+   *   leg of its nullability rule — see that class's `SubLink` branch. Stays a node because
    *   [PgNodeExpression] only models scalar expressions, never a whole query block, so analyzing it
    *   requires re-entering [PgNodeTreeParser]/`ColumnNullabilityAnalyzer`, not this class's own
    *   `when` dispatch.
@@ -99,7 +98,7 @@ internal sealed interface PgNodeExpression {
   data class SubLink(
     val subLinkType: Int,
     val outerOperand: PgNodeExpression? = null,
-    val subselectBlock: String? = null,
+    val subselectBlock: PgNodeValue.Node? = null,
     val testExpressionOperatorOid: Int? = null,
   ) : PgNodeExpression
 
@@ -368,13 +367,17 @@ internal fun PgNodeExpression.mapChildren(transform: (PgNodeExpression) -> PgNod
  * represents a CTE of the SQL text.
  *
  * @property name The CTE name (from `:ctename`).
- * @property queryBlock The full `{QUERY ...}` block text of the CTE's body (from `:ctequery`).
+ * @property queryBlock The `QUERY` node of the CTE's body (from `:ctequery`).
  * @property recursive Whether this CTE is one term of a `WITH RECURSIVE` (from `:cterecursive`).
  *   [NodeTreeProvenanceResolver] refuses to attribute a result column to a recursive CTE's body —
  *   the "same" `resno` position can be fed by a different branch on every recursive iteration, so
  *   no single body position honestly describes the whole CTE's output.
  */
-internal data class NodeTreeCteDefinition(val name: String, val queryBlock: String, val recursive: Boolean = false)
+internal data class NodeTreeCteDefinition(
+  val name: String,
+  val queryBlock: PgNodeValue.Node,
+  val recursive: Boolean = false,
+)
 
 /**
  * A CTE range-table-entry reference (`rtekind 6`) parsed from a query block's own `:rtable`.
@@ -409,7 +412,7 @@ internal sealed interface RangeTableEntry {
   data class Relation(val relid: Int) : RangeTableEntry
 
   /** `rtekind 1`: a derived table (a subquery in `FROM`), not a CTE. */
-  data class Subquery(val queryBlock: String) : RangeTableEntry
+  data class Subquery(val queryBlock: PgNodeValue.Node) : RangeTableEntry
 
   /** `rtekind 6`: a reference to a CTE declared by a `WITH` clause. */
   data class Cte(val reference: NodeTreeCteReference) : RangeTableEntry
@@ -432,18 +435,18 @@ internal sealed interface RangeTableEntry {
    * `rtekind 9`: a PostgreSQL 18+ `*GROUP*` RTE whose `:groupexprs` was present and parsed — see
    * [groupExpressions] and [groupRteMap], the two derived views built from this entry.
    *
-   * @property groupExpressionBlocks The raw `{...}` blocks of `:groupexprs`, in declaration order —
+   * @property groupExpressionBlocks The nodes of `:groupexprs`, in declaration order —
    *   a target-list `Var` referencing this RTE's `varno` resolves to
    *   `groupExpressionBlocks[varattno - 1]` (1-based `varattno` indexing into the 0-based list).
    */
-  data class Group(val groupExpressionBlocks: List<String>) : RangeTableEntry
+  data class Group(val groupExpressionBlocks: List<PgNodeValue.Node>) : RangeTableEntry
 
   /**
    * Any `rtekind` this parser does not model individually: `3` (function), `4` (tablefunc, e.g.
    * `JSON_TABLE`), `5` (`VALUES`), `7` (named tuplestore), `8` (result, a FROM-less `SELECT`), or a
    * `9` (`*GROUP*` RTE) whose `:groupexprs` could not be parsed — see [Group] for the ordinary
    * rtekind 9 case. Named `rtekind`, not e.g. `kind`, to match the field name so a reader
-   * cross-referencing raw `pg_node_tree` text does not need to translate.
+   * cross-referencing `pg_node_tree` text does not need to translate.
    */
   data class Other(val rtekind: Int) : RangeTableEntry
 }
@@ -452,8 +455,8 @@ internal sealed interface RangeTableEntry {
 internal fun Map<Int, RangeTableEntry>.baseRelations(): Map<Int, Int> =
   mapNotNull { (varno, entry) -> (entry as? RangeTableEntry.Relation)?.let { varno to it.relid } }.toMap()
 
-/** Varno to `:subquery` block text, for every `rtekind 1` (derived table) entry. */
-internal fun Map<Int, RangeTableEntry>.subqueryBlocks(): Map<Int, String> =
+/** Varno to `:subquery` node, for every `rtekind 1` (derived table) entry. */
+internal fun Map<Int, RangeTableEntry>.subqueryBlocks(): Map<Int, PgNodeValue.Node> =
   mapNotNull { (varno, entry) -> (entry as? RangeTableEntry.Subquery)?.let { varno to it.queryBlock } }.toMap()
 
 /** Varno to CTE reference, for every `rtekind 6` entry. */
@@ -465,27 +468,29 @@ internal fun Map<Int, RangeTableEntry>.cteReferences(): Map<Int, NodeTreeCteRefe
  * Unlike [groupRteMap], a grouping key that is not a bare `Var` (e.g. `lower(a)`, a literal, or a
  * `Var` carrying outer-join `:varnullingrels`) is preserved here.
  */
-internal fun Map<Int, RangeTableEntry>.groupExpressions(parser: PgNodeTreeParser): Map<Int, List<PgNodeExpression>> =
+internal fun Map<Int, RangeTableEntry>.groupExpressions(): Map<Int, List<PgNodeExpression>> =
   mapNotNull { (varno, entry) ->
-    (entry as? RangeTableEntry.Group)?.let { varno to it.groupExpressionBlocks.map(parser::parseExpression) }
+    (entry as? RangeTableEntry.Group)?.let {
+      varno to it.groupExpressionBlocks.map(PgNodeExpressionParser::parseExpression)
+    }
   }.toMap()
 
 /**
- * `(groupVarno, 1-based attribute position)` to `(baseVarno, baseVarattno)`, read textually via
- * [PgNodeTreeParser.firstVarnoAndVarattno] — the first `:varno` and `:varattno` in each
- * `:groupexprs` block, never [PgNodeTreeParser.parseExpression]. A block missing either field is
- * skipped without shifting the 1-based attribute position of the blocks after it.
+ * `(groupVarno, 1-based attribute position)` to `(baseVarno, baseVarattno)`, read from the first `VAR` node in each
+ * `:groupexprs` entry, in depth-first order, so a `Var` wrapped in a function call still resolves. A block without
+ * such a node is skipped without shifting the 1-based attribute position of the blocks after it.
  */
-internal fun Map<Int, RangeTableEntry>.groupRteMap(parser: PgNodeTreeParser): Map<Pair<Int, Int>, Pair<Int, Int>> =
-  buildMap {
-    for ((groupVarno, entry) in this@groupRteMap) {
-      if (entry !is RangeTableEntry.Group) continue
-      entry.groupExpressionBlocks.forEachIndexed { attrIndex, block ->
-        val (baseVarno, baseVarattno) = parser.firstVarnoAndVarattno(block) ?: return@forEachIndexed
-        put(groupVarno to (attrIndex + 1), baseVarno to baseVarattno)
-      }
+internal fun Map<Int, RangeTableEntry>.groupRteMap(): Map<Pair<Int, Int>, Pair<Int, Int>> = buildMap {
+  for ((groupVarno, entry) in this@groupRteMap) {
+    if (entry !is RangeTableEntry.Group) continue
+    entry.groupExpressionBlocks.forEachIndexed { attrIndex, block ->
+      val variable = block.nodesTopDown().firstOrNull { it.name == "VAR" } ?: return@forEachIndexed
+      val baseVarno = variable.int("varno") ?: return@forEachIndexed
+      val baseVarattno = variable.int("varattno") ?: return@forEachIndexed
+      put(groupVarno to (attrIndex + 1), baseVarno to baseVarattno)
     }
   }
+}
 
 /**
  * A single result column from a query's `targetList`.
@@ -493,7 +498,7 @@ internal fun Map<Int, RangeTableEntry>.groupRteMap(parser: PgNodeTreeParser): Ma
  * @property expression The parsed expression node for this column.
  * @property resultName The column alias or name (from `:resname`), with `pg_node_tree`
  *   backslash-escaping already removed (an alias `k}x` round-trips as exactly `k}x`, never the raw
- *   `k\}x` — see [PgNodeTreeScanner]'s note on backslash escaping). `null` if absent.
+ *   `k\}x`). `null` if absent.
  * @property resultNumber The 1-based column position (from `:resno`).
  * @property isJunk Whether this entry is a junk column (`:resjunk true`), which should be excluded from results.
  * @property sortGroupRef The entry's `:ressortgroupref` value, `0` when the entry is not a `GROUP BY`/`ORDER

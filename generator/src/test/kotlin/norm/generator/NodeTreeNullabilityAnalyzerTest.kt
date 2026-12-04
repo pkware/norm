@@ -17,7 +17,7 @@ class NodeTreeNullabilityAnalyzerTest {
     isStrict: (Int) -> Boolean = { false },
     isNeverNullForNonNullInput: (Int) -> Boolean = { false },
     isSourceColumnNotNull: (varno: Int, varattno: Int) -> Boolean = { _, _ -> false },
-    isSubLinkSubqueryColumnNotNull: (subselectBlock: String) -> Boolean = { false },
+    isSubLinkSubqueryColumnNotNull: (subselectBlock: PgNodeValue.Node) -> Boolean = { false },
   ) = NodeTreeNullabilityAnalyzer(
     functionFacts = StubFunctionNullabilityFacts(
       strict = isStrict,
@@ -289,9 +289,13 @@ class NodeTreeNullabilityAnalyzerTest {
 
     private val comparisonOperatorOid = 100
 
+    private val defaultSubselect = parsePgNodeValue(
+      "{QUERY :targetList ({TARGETENTRY :expr {VAR :varno 1 :varattno 1} :resno 1})}",
+    ) as PgNodeValue.Node
+
     private fun anySubLink(
       outerOperand: PgNodeExpression? = PgNodeExpression.Const(isNull = false),
-      subselectBlock: String? = "{QUERY :targetList ({TARGETENTRY :expr {VAR :varno 1 :varattno 1} :resno 1})}",
+      subselectBlock: PgNodeValue.Node? = defaultSubselect,
       testExpressionOperatorOid: Int? = comparisonOperatorOid,
     ) = PgNodeExpression.SubLink(
       subLinkType = PgNodeExpression.SUBLINK_TYPE_ANY,
@@ -302,7 +306,7 @@ class NodeTreeNullabilityAnalyzerTest {
 
     private fun allSubLink(
       outerOperand: PgNodeExpression? = PgNodeExpression.Const(isNull = false),
-      subselectBlock: String? = "{QUERY :targetList ({TARGETENTRY :expr {VAR :varno 1 :varattno 1} :resno 1})}",
+      subselectBlock: PgNodeValue.Node? = defaultSubselect,
       testExpressionOperatorOid: Int? = comparisonOperatorOid,
     ) = PgNodeExpression.SubLink(
       subLinkType = PgNodeExpression.SUBLINK_TYPE_ALL,
@@ -311,7 +315,7 @@ class NodeTreeNullabilityAnalyzerTest {
       testExpressionOperatorOid = testExpressionOperatorOid,
     )
 
-    private fun safeAnalyzer(isSubLinkSubqueryColumnNotNull: (String) -> Boolean = { true }) = analyzer(
+    private fun safeAnalyzer(isSubLinkSubqueryColumnNotNull: (PgNodeValue.Node) -> Boolean = { true }) = analyzer(
       isStrict = { it == comparisonOperatorOid },
       isNeverNullForNonNullInput = { it == comparisonOperatorOid },
       isSubLinkSubqueryColumnNotNull = isSubLinkSubqueryColumnNotNull,
@@ -336,7 +340,7 @@ class NodeTreeNullabilityAnalyzerTest {
       val expression = PgNodeExpression.SubLink(
         subLinkType = PgNodeExpression.SUBLINK_TYPE_ROWCOMPARE,
         outerOperand = PgNodeExpression.Const(isNull = false),
-        subselectBlock = "{QUERY :targetList ({TARGETENTRY :expr {VAR :varno 1 :varattno 1} :resno 1})}",
+        subselectBlock = defaultSubselect,
         testExpressionOperatorOid = comparisonOperatorOid,
       )
       assertThat(safeAnalyzer().isNonNull(expression)).isFalse()

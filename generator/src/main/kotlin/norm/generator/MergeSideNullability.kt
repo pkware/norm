@@ -234,7 +234,7 @@ internal sealed interface MergeAbsence {
 internal fun mergeAbsentVarnos(
   connection: Connection,
   nodeTreeParser: PgNodeTreeParser,
-  nodeTree: String,
+  nodeTree: PgNodeValue.Node,
   rangeTable: Map<Int, Int>,
   @Language("PostgreSQL") sql: String?,
 ): MergeAbsence {
@@ -320,7 +320,7 @@ private fun containsVarOutsideRelation(
 private fun mergeSourceRelationNameCandidates(
   connection: Connection,
   nodeTreeParser: PgNodeTreeParser,
-  nodeTree: String,
+  nodeTree: PgNodeValue.Node,
   sourceEntry: RangeTableEntry,
 ): Set<String>? = when (sourceEntry) {
   is RangeTableEntry.Relation -> resolveTableName(connection, sourceEntry.relid)?.let(::setOf)
@@ -341,7 +341,7 @@ private fun mergeSourceRelationNameCandidates(
 private fun resolveInlinedBaseRelationName(
   connection: Connection,
   nodeTreeParser: PgNodeTreeParser,
-  nodeTree: String,
+  nodeTree: PgNodeValue.Node,
   cteName: String,
 ): String? {
   val cteDefinition = nodeTreeParser.parseCteList(nodeTree).find { it.name == cteName } ?: return null

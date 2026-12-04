@@ -30,7 +30,7 @@ class PgNodeTreeParserLiveTest {
       val expression = withProbeView(
         ddl = "CREATE TABLE t (a int, b int)",
         viewSql = "SELECT a FROM t WHERE (a + (b IS NOT NULL)::int) IS NULL",
-      ) { nodeTree -> parser.parseWhereQuals(nodeTree) }
+      ) { nodeTree -> parser.parseWhereQuals(requireNotNull(parser.parseQuery(nodeTree))) }
 
       assertThat((expression as? PgNodeExpression.NullTest)?.nullTestType)
         .isEqualTo(PgNodeExpression.NULL_TEST_IS_NULL)
@@ -45,7 +45,7 @@ class PgNodeTreeParserLiveTest {
           CREATE TABLE t (o outer_pair)
         """.trimIndent(),
         viewSql = "SELECT ((o).second).x AS x FROM t",
-      ) { nodeTree -> parser.parseTargetList(nodeTree).single().expression }
+      ) { nodeTree -> parser.parseTargetList(requireNotNull(parser.parseQuery(nodeTree))).single().expression }
 
       val outer = expression as? PgNodeExpression.FieldSelect
       assertThat(outer?.fieldNumber).isEqualTo(1)
@@ -57,7 +57,7 @@ class PgNodeTreeParserLiveTest {
       val entries = withProbeView(
         ddl = "CREATE TABLE t (a int)",
         viewSql = """WITH c AS (SELECT a FROM t) SELECT a FROM c AS ":ctename"""",
-      ) { nodeTree -> parser.parseRangeTableEntries(nodeTree) }
+      ) { nodeTree -> parser.parseRangeTableEntries(requireNotNull(parser.parseQuery(nodeTree))) }
 
       assertThat(entries.values.single())
         .isEqualTo(RangeTableEntry.Cte(NodeTreeCteReference(name = "c", ctelevelsup = 0)))

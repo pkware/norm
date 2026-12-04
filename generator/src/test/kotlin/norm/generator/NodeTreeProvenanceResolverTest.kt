@@ -316,7 +316,10 @@ class NodeTreeProvenanceResolverTest {
         )}
       """.trimIndent()
 
-      assertThat(NodeTreeProvenanceResolver().resolveColumnProvenance(nodeTree)).containsExactly(null)
+      assertThat(
+        NodeTreeProvenanceResolver().resolveColumnProvenance(requireNotNull(PgNodeTreeParser().parseQuery(nodeTree))),
+      )
+        .containsExactly(null)
     }
 
     @Test
@@ -340,7 +343,10 @@ class NodeTreeProvenanceResolverTest {
         )}
       """.trimIndent()
 
-      assertThat(NodeTreeProvenanceResolver().resolveColumnProvenance(nodeTree)).containsExactly(null)
+      assertThat(
+        NodeTreeProvenanceResolver().resolveColumnProvenance(requireNotNull(PgNodeTreeParser().parseQuery(nodeTree))),
+      )
+        .containsExactly(null)
     }
   }
 
@@ -452,7 +458,8 @@ class NodeTreeProvenanceResolverTest {
   }
 
   private fun provenanceFor(@Language("PostgreSQL") ddl: String, @Language("PostgreSQL") sql: String) =
-    resolver.resolveColumnProvenance(nodeTreeFor(ddl, sql)).map { it?.provenance }
+    resolver.resolveColumnProvenance(requireNotNull(PgNodeTreeParser().parseQuery(nodeTreeFor(ddl, sql))))
+      .map { it?.provenance }
 
   /**
    * Builds the same `prosqlbody` node tree
