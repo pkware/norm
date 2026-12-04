@@ -27,14 +27,23 @@ class TestProject(private val projectDir: Path, private val scenarioDirectory: P
 
   val buildFile: Path = projectDir.resolve("build.gradle.kts")
 
+  /**
+   * Output directory of the main generation task for the database `Test` that [setup] declares.
+   */
   val generatedCodeDirectory: Path
-    get() = projectDir.resolve("build").resolve(NormPlugin.NORM_GENERATED_CODE)
+    get() = generatedCodeDirectory("Test")
 
   /**
    * Output directory of the `test` source set's generation task for the database `Test` that [setup] declares.
    */
   val generatedTestCodeDirectory: Path
     get() = projectDir.resolve("build").resolve("${NormPlugin.NORM_GENERATED_CODE}-test").resolve("Test")
+
+  /**
+   * Output directory of the main generation task for the database named [databaseName].
+   */
+  fun generatedCodeDirectory(databaseName: String): Path =
+    projectDir.resolve("build").resolve(NormPlugin.NORM_GENERATED_CODE).resolve(databaseName)
 
   /**
    * Sets up both settings.gradle.kts and build.gradle.kts for a standard scenario test.

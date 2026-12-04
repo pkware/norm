@@ -287,7 +287,7 @@ documented, and `main` is rejected because main queries belong in `queries`. A d
 - **Task:** `normGenerateTest<Name>` for a database named `<Name>`, in the pattern `normGenerate<SourceSet><Name>`.
   `compileTestKotlin` and `prepareKotlinIdeaImportNorm` depend on it, `compileKotlin` does not. Editing only a test
   query file leaves `normGenerate<Name>` up to date.
-- **Output:** `build/generated/norm-test/<Name>/`. Main output stays in `build/generated/norm/`.
+- **Output:** `build/generated/norm-test/<Name>/`. Main output is in `build/generated/norm/<Name>/`.
 - **Generated names:** `TestQueries` and `PostgresTestQueries`. `PostgresTestQueries` takes the same connection
   provider type as `PostgresQueries`: a `TransactionalConnectionProvider` when Norm manages transactions (no
   `frameworks`, or `Framework.MICRONAUT`), otherwise a `ConnectionProvider`. It carries the DI annotations of the

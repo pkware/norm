@@ -10,6 +10,7 @@ import assertk.assertions.isNotEmpty
 import assertk.assertions.isNotEqualTo
 import assertk.assertions.isNull
 import assertk.assertions.isTrue
+import org.gradle.testkit.runner.TaskOutcome.FROM_CACHE
 import org.gradle.testkit.runner.TaskOutcome.SUCCESS
 import org.gradle.testkit.runner.TaskOutcome.UP_TO_DATE
 import org.junit.jupiter.api.Nested
@@ -24,6 +25,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.Path
+import kotlin.io.path.appendText
 import kotlin.io.path.exists
 import kotlin.io.path.extension
 import kotlin.io.path.isRegularFile
@@ -295,8 +297,8 @@ class NormPluginTest {
     // Generate both databases
     project.gradle("normGenerateDatabase1", "normGenerateDatabase2").build()
 
-    val db1Dir = project.generatedCodeDirectory.resolve("example/db1")
-    val db2Dir = project.generatedCodeDirectory.resolve("example/db2")
+    val db1Dir = project.generatedCodeDirectory("Database1").resolve("example/db1")
+    val db2Dir = project.generatedCodeDirectory("Database2").resolve("example/db2")
 
     val db1Files = collectKotlinFileNames(db1Dir).toSet()
     val db2Files = collectKotlinFileNames(db2Dir).toSet()
@@ -321,6 +323,111 @@ class NormPluginTest {
     // Verify Database2 files unchanged
     val db2FilesAfter = collectKotlinFileNames(db2Dir).toSet()
     assertThat(db2FilesAfter).isEqualTo(db2Files)
+  }
+
+  @Nested
+  inner class PerDatabaseOutput {
+
+    private val schema = BASIC_EMBEDS_SCENARIO.resolve("schema.sql")
+
+    private val firstQueries = """
+      -- name: getAuthorName :one
+      SELECT id, name FROM author WHERE id = ?;
+
+      -- name: getAll :many
+      SELECT * FROM author;
+    """.trimIndent()
+
+    private val secondQueries = """
+      -- name: getAuthorEmail :one
+      SELECT id, email FROM author WHERE id = ?;
+
+      -- name: countAuthors :one
+      SELECT count(*) FROM author;
+    """.trimIndent()
+
+    private fun twoDatabaseProject(firstQueriesFile: Path, secondQueriesFile: Path): TestProject {
+      val project = TestProject(projectDir, BASIC_EMBEDS_SCENARIO)
+      project.setupSettingsOnly()
+      val cacheDirectory = projectDir.resolve("local-build-cache").toString().replace('\\', '/')
+      projectDir.resolve("settings.gradle.kts").appendText(
+        """
+
+        buildCache {
+          local {
+            directory = file("$cacheDirectory")
+          }
+        }
+        """.trimIndent(),
+      )
+      project.buildFile.writeText(
+        """
+        plugins {
+          kotlin("jvm")
+          id("com.pkware.norm")
+        }
+
+        norm {
+          databases {
+            create("Database1") {
+              packageName = "example.db1"
+              schemas.addAll("$schema")
+              queries.addAll("$firstQueriesFile")
+              generateCrud = false
+            }
+            create("Database2") {
+              packageName = "example.db2"
+              schemas.addAll("$schema")
+              queries.addAll("$secondQueriesFile")
+              generateCrud = false
+            }
+          }
+        }
+        """.trimIndent(),
+      )
+      return project
+    }
+
+    private fun TestProject.generateBoth() =
+      gradle("normGenerateDatabase1", "normGenerateDatabase2", "--build-cache", "--info")
+        .build()
+
+    @Test
+    fun `databases restore from the build cache and regenerate independently`() {
+      val firstQueriesFile = projectDir.resolve("queries1.sql").also { it.writeText(firstQueries) }
+      val secondQueriesFile = projectDir.resolve("queries2.sql").also { it.writeText(secondQueries) }
+      val project = twoDatabaseProject(firstQueriesFile, secondQueriesFile)
+      val firstDirectory = project.generatedCodeDirectory("Database1")
+      val secondDirectory = project.generatedCodeDirectory("Database2")
+
+      val firstBuild = project.generateBoth()
+
+      assertThat(firstBuild.task(":normGenerateDatabase1")?.outcome).isEqualTo(SUCCESS)
+      assertThat(firstBuild.task(":normGenerateDatabase2")?.outcome).isEqualTo(SUCCESS)
+      val firstFiles = collectKotlinFiles(firstDirectory, firstDirectory)
+      val secondFiles = collectKotlinFiles(secondDirectory, secondDirectory)
+      assertThat(firstFiles.keys).contains("example/db1/GetAuthorName.kt")
+      assertThat(secondFiles.keys).contains("example/db2/GetAuthorEmail.kt")
+      assertThat(firstFiles.keys.filter { !it.startsWith("example/db1/") }).isEmpty()
+      assertThat(secondFiles.keys.filter { !it.startsWith("example/db2/") }).isEmpty()
+
+      projectDir.resolve("build").toFile().deleteRecursively()
+      val restoredBuild = project.generateBoth()
+
+      assertThat(restoredBuild.task(":normGenerateDatabase1")?.outcome).isEqualTo(FROM_CACHE)
+      assertThat(restoredBuild.task(":normGenerateDatabase2")?.outcome).isEqualTo(FROM_CACHE)
+      assertThat(collectKotlinFiles(firstDirectory, firstDirectory)).isEqualTo(firstFiles)
+      assertThat(collectKotlinFiles(secondDirectory, secondDirectory)).isEqualTo(secondFiles)
+
+      firstQueriesFile.writeText("-- name: getAll :many\nSELECT * FROM author;")
+      val regeneratedBuild = project.generateBoth()
+
+      assertThat(regeneratedBuild.task(":normGenerateDatabase1")?.outcome).isEqualTo(SUCCESS)
+      assertThat(firstDirectory.resolve("example/db1/GetAuthorName.kt").exists()).isFalse()
+      assertThat(collectKotlinFiles(firstDirectory, firstDirectory).keys)
+        .isEqualTo(firstFiles.keys - "example/db1/GetAuthorName.kt")
+      assertThat(collectKotlinFiles(secondDirectory, secondDirectory)).isEqualTo(secondFiles)
+    }
   }
 
   /**

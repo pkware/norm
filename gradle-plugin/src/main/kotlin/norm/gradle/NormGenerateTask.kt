@@ -76,7 +76,7 @@ internal abstract class NormGenerateTask @Inject constructor(@get:Nested val dat
       },
     )
     queries.from(expandDeclaredPaths(database.queries))
-    generatedSources.set(project.layout.buildDirectory.dir(NormPlugin.NORM_GENERATED_CODE))
+    generatedSources.set(project.layout.buildDirectory.dir("${NormPlugin.NORM_GENERATED_CODE}/${database.name}"))
   }
 
   /**
@@ -121,13 +121,9 @@ internal abstract class NormGenerateTask @Inject constructor(@get:Nested val dat
 
         // Write generated files
         val directory = generatedSources.get().asFile
-        val packagePath = database.packageName.get().replace('.', '/')
-        val packageDirectory = directory.resolve(packagePath)
 
-        // Clean package directory to remove stale generated files
-        if (packageDirectory.exists()) {
-          packageDirectory.deleteRecursively()
-        }
+        // The action takes no InputChanges, so Gradle does not empty the output directory before running.
+        directory.listFiles()?.forEach { it.deleteRecursively() }
 
         for (fileContent in files) {
           val file = directory.resolve(fileContent.name)
