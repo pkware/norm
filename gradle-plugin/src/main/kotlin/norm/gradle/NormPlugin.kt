@@ -3,12 +3,10 @@ package norm.gradle
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.kotlin.dsl.getByName
-import org.gradle.kotlin.dsl.getByType
 import org.gradle.kotlin.dsl.register
 import org.gradle.kotlin.dsl.support.uppercaseFirstChar
 import org.jetbrains.kotlin.gradle.dsl.KotlinProjectExtension
 import org.jetbrains.kotlin.gradle.plugin.KotlinSourceSet
-import org.jetbrains.kotlin.gradle.plugin.KotlinSourceSetContainer
 
 /**
  * Gradle build plugin for generating Kotlin code from SQL using Norm.
@@ -23,17 +21,8 @@ import org.jetbrains.kotlin.gradle.plugin.KotlinSourceSetContainer
  */
 public class NormPlugin : Plugin<Project> {
   override fun apply(target: Project): Unit = target.run {
-    configurations.create("norm") {
-      isCanBeConsumed = false
-      isCanBeResolved = true
-    }
-
-    val norm = extensions.create(
-      NormExtension::class.java,
-      "norm",
-      NormExtensionImplementation::class.java,
-      this,
-    )
+    val norm = extensions.create(NormExtension::class.java, "norm", NormExtensionImplementation::class.java)
+    norm.generateOnIdeSync.convention(true)
 
     val kotlinSourceSets = project.extensions.getByName<KotlinProjectExtension>("kotlin").sourceSets
     val mainSourceSet: KotlinSourceSet = kotlinSourceSets.getByName("main")
@@ -69,12 +58,8 @@ public class NormPlugin : Plugin<Project> {
 
     IdeIntegration.configureGenerationOnIdeSync(project, norm.generateOnIdeSync)
 
-    // Add the runtime dependency to the project
-    val sourceSetApiConfigName =
-      extensions.getByType<KotlinSourceSetContainer>().sourceSets.getByName("main").apiConfigurationName
-    configurations.getByName(
-      sourceSetApiConfigName,
-    ).dependencies.add(project.dependencies.create("com.pkware.norm:runtime:$BUILD_VERSION"))
+    configurations.getByName(mainSourceSet.apiConfigurationName)
+      .dependencies.add(project.dependencies.create("com.pkware.norm:runtime:$BUILD_VERSION"))
   }
 
   /**
