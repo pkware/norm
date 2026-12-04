@@ -17,75 +17,54 @@ import java.sql.DriverManager
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Live-PostgreSQL proof for [PgNodeTreeScanner.findMarkerAtDepthOne]'s label/value classification
- * rule (see that method's KDoc): every `:`-leading token at a real node's own depth-1, outside any
- * `(...)` list, is the field label [findMarkerAtDepthOne] finds — not a value that merely starts
- * with or ends in the marker text.
+ * This test class reads real `pg_node_tree` text from a live PostgreSQL and checks that the label sequence of each
+ * node equals the keys of its [PgNodeValue.Node.fields].
  *
- * [depthOneItemsSweep] recomputes each node's depth-1 item boundaries independently of
- * [PgNodeTreeScanner] (its own token/block/list walk, escape-aware the same way the class-level
- * KDoc on [PgNodeTreeScanner] describes), so the comparison against [PgNodeTreeScanner.findMarkerAtDepthOne]
- * is not circular.
+ * [depthOneItems] recomputes each node's depth-one items independently of [parsePgNodeValue], so the
+ * comparison is not circular.
  */
 @Testcontainers
-class PgNodeTreeScannerLiveSweepTest {
+class PgNodeValueLiveSweepTest {
 
-  private val scanner = PgNodeTreeScanner()
   private val parser = PgNodeTreeParser()
 
   /**
    * Every `pg_catalog`/`information_schema` view's `_RETURN` rule is real, PostgreSQL-authored
    * `pg_node_tree` text with no user-supplied identifiers — nothing in this corpus is quoted the
-   * way a user's `":cterecursive"` CTE name or `":resorigtbl"` column alias would be. No two
-   * consecutive depth-1 items both start with `:`, so every `:`-leading token here is
-   * unambiguously a label and this sweep alone cannot exercise the
-   * value/label ambiguity the unit tests in [PgNodeTreeScannerTest] pin directly. What it does
-   * prove is that the depth-one item walk itself — skipping whole `{...}` blocks and `(...)` lists,
-   * including multi-token datums — never desyncs against real, large, deeply nested trees.
+   * way a user's `":cterecursive"` CTE name or `":resorigtbl"` column alias would be. The parser
+   * tests below cover those shapes. This sweep compares the label walk with [PgNodeValue] on real, large, deeply
+   * nested trees.
    */
   @Test
-  fun `every colon-leading depth-one token in the pg_catalog and information_schema corpus is the match`() {
+  fun `every node's labels in the pg_catalog and information_schema corpus equal its PgNodeValue field names`() {
     val trees = fetchCorpusTrees()
     assertThat(trees.size).isGreaterThanOrEqualTo(50)
 
     var nodeCount = 0
     var labelCount = 0
-    val consecutiveColonViolations = mutableListOf<String>()
+    val parseFailures = mutableListOf<String>()
     val mismatches = mutableListOf<String>()
 
     fun visit(nodeText: String) {
-      if (!nodeText.startsWith("{")) return
+      val node = runCatching { parsePgNodeValue(nodeText) as PgNodeValue.Node }.getOrElse {
+        parseFailures += "${it.message}: ${nodeText.take(120)}"
+        return
+      }
       nodeCount++
-      val items = depthOneItemsSweep(nodeText)
-      for (i in items.indices) {
-        val item = items[i]
-        if (!item.isColonToken) continue
-        labelCount++
-        if (i > 0 && items[i - 1].isColonToken) {
-          consecutiveColonViolations += "consecutive colon items '${items[i - 1].text}' then " +
-            "'${item.text}' in node starting: ${nodeText.take(120)}"
-        }
-        val expected = item.startIndex + item.text.length + 1
-        val actual = scanner.findMarkerAtDepthOne(nodeText, "${item.text} ")
-        if (actual != expected) {
-          mismatches += "label '${item.text}' expected index $expected but findMarkerAtDepthOne returned " +
-            "$actual in node starting: ${nodeText.take(120)}"
-        }
+      val items = depthOneItems(nodeText)
+      val labels = items.filter { it.isLabel }.map { it.text.removePrefix(":") }
+      labelCount += labels.size
+      if (labels != node.fields.keys.toList()) {
+        mismatches +=
+          "labels $labels but PgNodeValue fields ${node.fields.keys} in node starting: ${nodeText.take(120)}"
       }
-      for (item in items) {
-        when {
-          item.text.startsWith("{") -> visit(item.text)
-          item.text.startsWith("(") -> scanner.splitBraceBlocks(item.text.substring(1, item.text.length - 1))
-            .forEach(::visit)
-        }
-      }
+      items.filter { it.text.startsWith("{") || it.text.startsWith("(") }
+        .forEach { blocksIn(it.text).forEach(::visit) }
     }
 
-    // pg_rewrite.ev_action is a list of actions (`({QUERY ...})`), even for a single-action
-    // _RETURN rule — split the outer list before visiting each action's own {QUERY ...} node.
-    trees.forEach { tree -> scanner.splitBraceBlocks(tree).forEach(::visit) }
+    trees.forEach { tree -> blocksIn(tree).forEach(::visit) }
 
-    assertThat(consecutiveColonViolations).isEmpty()
+    assertThat(parseFailures).isEmpty()
     assertThat(mismatches).isEmpty()
     assertThat(nodeCount).isGreaterThan(0)
     assertThat(labelCount).isGreaterThan(0)
@@ -102,35 +81,33 @@ class PgNodeTreeScannerLiveSweepTest {
       SELECT n FROM ":cterecursive"
     """.trimIndent()
     val recursive = withProbeView(ddl = null, viewSql = viewSql) { nodeTree, _ ->
-      parser.parseCteList(nodeTree).single().recursive
+      parser.parseCteList(requireNotNull(parser.parseQuery(nodeTree))).single().recursive
     }
     assertThat(recursive).isTrue()
   }
 
   @Test
-  fun `fieldAtDepthOne reads a target entry's own resorigtbl even though its resname is quoted colon-resorigtbl`() {
-    val (value, tableOid) = withProbeView(
+  fun `parseTargetList reads a target entry's own resorigtbl even though its resname is quoted colon-resorigtbl`() {
+    val (originalTableOid, tableOid) = withProbeView(
       ddl = "CREATE TABLE t (id int NOT NULL)",
       viewSql = """SELECT id AS ":resorigtbl" FROM t""",
     ) { nodeTree, connection ->
-      val targetListContent = requireNotNull(scanner.rawListAtDepthOne(nodeTree, ":targetList"))
-      val targetEntryText = scanner.splitBraceBlocks(targetListContent).single()
-      val value = scanner.fieldAtDepthOne(targetEntryText, ":resorigtbl")
+      val entry = parser.parseTargetList(requireNotNull(parser.parseQuery(nodeTree))).single()
       val oid = connection.createStatement().use { statement ->
         statement.executeQuery("SELECT 't'::regclass::oid::text").use { resultSet ->
           resultSet.next()
           resultSet.getString(1)
         }
       }
-      value to oid
+      entry.originalTableOid to oid.toInt()
     }
-    assertThat(value).isEqualTo(FieldValue.Token(tableOid))
+    assertThat(originalTableOid).isEqualTo(tableOid)
   }
 
   companion object {
     @JvmField
     @Container
-    val container: PostgreSQLContainer<*> = testPostgresContainer("norm_node_tree_scanner_live_sweep")
+    val container: PostgreSQLContainer<*> = testPostgresContainer("norm_node_value_live_sweep")
 
     private lateinit var connection: Connection
     private val schemaCounter = AtomicInteger()
@@ -201,68 +178,71 @@ class PgNodeTreeScannerLiveSweepTest {
       }
     }
 
-    /** One depth-one item, as read by [depthOneItemsSweep]. */
-    private data class DepthOneItem(val text: String, val startIndex: Int, val isColonToken: Boolean)
+    /** One depth-one item, as read by [depthOneItems]. */
+    private data class DepthOneItem(val text: String, val isLabel: Boolean)
+
+    /** Returns the `{...}` blocks in [text] that are not nested in another block, at any list depth. */
+    private fun blocksIn(text: String): List<String> {
+      val blocks = mutableListOf<String>()
+      var index = 0
+      while (index < text.length) {
+        when (text[index]) {
+          '\\' -> index += 2
+          '{' -> {
+            val block = requireNotNull(balancedSpan(text, index, '{', '}')) {
+              "unbalanced { at $index: ${text.take(200)}"
+            }
+            blocks += block
+            index += block.length
+          }
+          else -> index++
+        }
+      }
+      return blocks
+    }
 
     /**
-     * Independently walks [nodeText]'s (a full `{...}` block) own depth-one items — a token, a
-     * whole `{...}` block, or a whole `(...)` list — the same shapes
-     * [PgNodeTreeScanner.findMarkerAtDepthOne]'s KDoc describes, but computed here without calling
-     * into [PgNodeTreeScanner] at all, so the sweep's expectation is not derived from the
-     * production code it is checking.
+     * Splits [nodeText], a full `{...}` block, into its own items: a token, a whole `{...}` block or a whole
+     * `(...)` list. A token is a label when it starts with `:` and the item before it is not a label.
      */
-    private fun depthOneItemsSweep(nodeText: String): List<DepthOneItem> {
+    private fun depthOneItems(nodeText: String): List<DepthOneItem> {
       val items = mutableListOf<DepthOneItem>()
       var index = 1
       val endIndex = nodeText.length - 1
+      var previousIsLabel = false
       while (index < endIndex) {
         while (index < endIndex && nodeText[index].isWhitespace()) index++
         if (index >= endIndex) break
-        when (nodeText[index]) {
-          '{' -> {
-            val block = requireNotNull(extractBalancedSpan(nodeText, index, '{', '}')) {
-              "unbalanced { in corpus node at index $index: ${nodeText.take(200)}"
-            }
-            items += DepthOneItem(block, index, isColonToken = false)
-            index += block.length
+        val start = index
+        if (nodeText[index] == '{' || nodeText[index] == '(') {
+          val closing = if (nodeText[index] == '{') '}' else ')'
+          val span = requireNotNull(balancedSpan(nodeText, index, nodeText[index], closing)) {
+            "unbalanced ${nodeText[index]} at $index: ${nodeText.take(200)}"
           }
-
-          '(' -> {
-            val list = requireNotNull(extractBalancedSpan(nodeText, index, '(', ')')) {
-              "unbalanced ( in corpus node at index $index: ${nodeText.take(200)}"
+          items += DepthOneItem(span, isLabel = false)
+          index += span.length
+          previousIsLabel = false
+        } else {
+          while (index < endIndex) {
+            val character = nodeText[index]
+            if (character == '\\' && index + 1 < endIndex) {
+              index += 2
+              continue
             }
-            items += DepthOneItem(list, index, isColonToken = false)
-            index += list.length
+            if (character.isWhitespace() || character in "{}()") break
+            index++
           }
-
-          else -> {
-            val tokenStart = index
-            while (index < endIndex) {
-              val character = nodeText[index]
-              if (character == '\\' && index + 1 < endIndex) {
-                index += 2
-                continue
-              }
-              if (character.isWhitespace() ||
-                character == '{' ||
-                character == '}' ||
-                character == '(' ||
-                character == ')'
-              ) {
-                break
-              }
-              index++
-            }
-            val token = nodeText.substring(tokenStart, index)
-            items += DepthOneItem(token, tokenStart, isColonToken = token.startsWith(':'))
-          }
+          val token = nodeText.substring(start, index)
+          val isLabel = token.startsWith(':') && !previousIsLabel
+          items += DepthOneItem(token, isLabel)
+          previousIsLabel = isLabel
         }
       }
       return items
     }
 
     /** Escape-aware balanced-delimiter span (delimiters included), starting at [startIndex]. */
-    private fun extractBalancedSpan(text: String, startIndex: Int, open: Char, close: Char): String? {
+    private fun balancedSpan(text: String, startIndex: Int, open: Char, close: Char): String? {
       var depth = 0
       var index = startIndex
       while (index < text.length) {

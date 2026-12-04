@@ -183,7 +183,7 @@ internal class GroupingSetNullExtension(private val functionFacts: FunctionNulla
    *
    * The lossy nodes are [PgNodeExpression.JsonExpr] and [PgNodeExpression.Unknown], plus
    * [PgNodeExpression.SubLink]: [PgNodeExpression.SubLink.subselectBlock] keeps the subselect as
-   * unparsed raw text and [safetyWalkChildren] walks only [PgNodeExpression.SubLink.outerOperand],
+   * an unparsed node and [safetyWalkChildren] walks only [PgNodeExpression.SubLink.outerOperand],
    * so a correlated `Var` inside the subselect is invisible to the `Var` check.
    *
    * The structural-equality match is sound in this direction only: [PgNodeExpression]'s subtypes

@@ -10,18 +10,23 @@ import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 
 /**
- * Unit tests for [PgNodeTreeParser]'s raw-text scanning against synthetic `pg_node_tree` text
+ * Unit tests for [PgNodeTreeParser] and [PgNodeExpressionParser] against synthetic `pg_node_tree` text
  * containing backslash-escaped characters.
  *
  * Postgres's node-tree writer (`outToken` in `outfuncs.c`) backslash-escapes `{`, `}`, `(`, `)`,
  * whitespace, and the backslash character itself when they appear inside a string/identifier
- * value (e.g. a column alias). A scanner that counts braces/parens without skipping these escaped
+ * value (e.g. a column alias). A reader that counts braces/parens without skipping these escaped
  * pairs miscounts, and — for a query using GROUPING SETS/CUBE/ROLLUP — silently defeats the whole
  * grouping-sets nullability analysis (see [NodeTreeNullabilityAnalyzer]).
  */
 class PgNodeTreeParserTest {
 
   private val parser = PgNodeTreeParser()
+
+  private fun query(text: String): PgNodeValue.Node = requireNotNull(parser.parseQuery(text))
+
+  private fun parseExpression(text: String): PgNodeExpression =
+    PgNodeExpressionParser.parseExpression(parsePgNodeValue(text) as PgNodeValue.Node)
 
   @Nested
   inner class EscapeAwareBraceScanning {
@@ -31,7 +36,7 @@ class PgNodeTreeParserTest {
       // Without escape-awareness, the scanner treats the escaped `}` in `k\}x` as a real close
       // brace, drives braceDepth to 0, and stops scanning before ever reaching :groupingSets.
       val text = """{QUERY :foo k\}x :groupingSets ({GROUPINGSET :kind 1 :content (i 1) :location -1})}"""
-      assertThat(parser.hasGroupingSets(text)).isTrue()
+      assertThat(parser.hasGroupingSets(query(text))).isTrue()
     }
 
     @Test
@@ -39,7 +44,7 @@ class PgNodeTreeParserTest {
       // Without escape-awareness, the scanner treats the escaped `{` in `k\{x` as a real open
       // brace, permanently pushing braceDepth to 2 so the depth-1 marker match never fires again.
       val text = """{QUERY :foo k\{x :groupingSets ({GROUPINGSET :kind 1 :content (i 1) :location -1})}"""
-      assertThat(parser.hasGroupingSets(text)).isTrue()
+      assertThat(parser.hasGroupingSets(query(text))).isTrue()
     }
 
     @Test
@@ -50,7 +55,7 @@ class PgNodeTreeParserTest {
       // escapes strictly left-to-right, two characters at a time, can lose parity here and either
       // treat the final `}` as real or desynchronize entirely.
       val text = """{QUERY :foo k\\\}m :groupingSets ({GROUPINGSET :kind 1 :content (i 1) :location -1})}"""
-      assertThat(parser.hasGroupingSets(text)).isTrue()
+      assertThat(parser.hasGroupingSets(query(text))).isTrue()
     }
 
     @Test
@@ -67,7 +72,7 @@ class PgNodeTreeParserTest {
           {TARGETENTRY :expr {CONST :constisnull false} :resno 2 :resname y :resjunk false}
         )}
       """.trimIndent()
-      val entries = parser.parseTargetList(text)
+      val entries = parser.parseTargetList(query(text))
       assertThat(entries).hasSize(2)
       assertThat(entries[0].resultNumber).isEqualTo(1)
       assertThat(entries[0].resultName).isEqualTo("k}x")
@@ -79,13 +84,9 @@ class PgNodeTreeParserTest {
   @Nested
   inner class FuncVariadicFieldExtraction {
 
-    // parseFuncExpr's :funcvariadic extraction matches the first occurrence anywhere in a node's
-    // text, including inside nested blocks — see its KDoc for why that is only safe because the
-    // outer FUNCEXPR's own :funcvariadic always precedes :args textually. These two tests use real
-    // ev_action text from PostgreSQL 17 (`upper(concat(VARIADIC arr))` and
-    // `concat(VARIADIC ARRAY[upper(a)])`) covering both nesting directions, so a future PostgreSQL
-    // format change that broke this invariant fails a test here and cannot silently flip a
-    // nullability verdict.
+    // These two tests use real ev_action text from PostgreSQL 17 (`upper(concat(VARIADIC arr))` and
+    // `concat(VARIADIC ARRAY[upper(a)])`) covering both nesting directions of a variadic and a
+    // non-variadic call, so each call keeps its own flag.
 
     @Test
     fun `a non-variadic outer FuncExpr wrapping a variadic inner one keeps both flags correct`() {
@@ -97,7 +98,7 @@ class PgNodeTreeParserTest {
         ":funcformat 0 :funccollid 100 :inputcollid 100 :args " +
         "({VAR :varno 1 :varattno 2 :vartype 1009 :vartypmod -1 :varcollid 100 :varnullingrels (b) " +
         ":varlevelsup 0 :varnosyn 1 :varattnosyn 2 :location -1}) :location -1}) :location -1}"
-      val outer = parser.parseExpression(text) as PgNodeExpression.FuncExpr
+      val outer = parseExpression(text) as PgNodeExpression.FuncExpr
       assertThat(outer.isVariadic).isFalse()
       val inner = outer.arguments.single() as PgNodeExpression.FuncExpr
       assertThat(inner.isVariadic).isTrue()
@@ -115,7 +116,7 @@ class PgNodeTreeParserTest {
         "({VAR :varno 1 :varattno 1 :vartype 25 :vartypmod -1 :varcollid 100 :varnullingrels (b) " +
         ":varlevelsup 0 :varnosyn 1 :varattnosyn 1 :location -1}) :location -1}) :multidims false " +
         ":location -1}) :location -1}"
-      val outer = parser.parseExpression(text) as PgNodeExpression.FuncExpr
+      val outer = parseExpression(text) as PgNodeExpression.FuncExpr
       assertThat(outer.isVariadic).isTrue()
       val arrayArgument = outer.arguments.single() as PgNodeExpression.ArrayExpr
       val inner = arrayArgument.elements.single() as PgNodeExpression.FuncExpr
@@ -131,7 +132,7 @@ class PgNodeTreeParserTest {
       val text = "{FUNCEXPR :funcid 871 :funcresulttype 25 :funcretset false " +
         ":funcformat 0 :funccollid 100 :inputcollid 100 :args (" +
         "{CONST :consttype 25 :constisnull false}) :location -1}"
-      val result = parser.parseExpression(text) as PgNodeExpression.FuncExpr
+      val result = parseExpression(text) as PgNodeExpression.FuncExpr
       assertThat(result.isVariadic).isTrue()
     }
   }
@@ -144,7 +145,7 @@ class PgNodeTreeParserTest {
       // Positive case: the happy path must not be widened to nullable by the safe default.
       val text = "{CONST :consttype 25 :consttypmod -1 :constcollid 100 :constlen -1 " +
         ":constbyval false :constisnull false :location -1 :constvalue 5 [ 97 98 99 100 101 ]}"
-      val result = parser.parseExpression(text) as PgNodeExpression.Const
+      val result = parseExpression(text) as PgNodeExpression.Const
       assertThat(result.isNull).isFalse()
     }
 
@@ -155,7 +156,7 @@ class PgNodeTreeParserTest {
       // confidently non-null.
       val text = "{CONST :consttype 25 :consttypmod -1 :constcollid 100 :constlen -1 " +
         ":constbyval false :location -1 :constvalue 4 [ 1 0 0 0 ]}"
-      val result = parser.parseExpression(text) as PgNodeExpression.Const
+      val result = parseExpression(text) as PgNodeExpression.Const
       assertThat(result.isNull).isTrue()
     }
   }
@@ -181,7 +182,7 @@ class PgNodeTreeParserTest {
           )}
         )}
       """.trimIndent()
-      val result = parser.parseRangeTableEntries(text).groupExpressions(parser)
+      val result = parser.parseRangeTableEntries(query(text)).groupExpressions()
       assertThat(result).hasSize(1)
       val groupExpressions = result.getValue(2)
       assertThat(groupExpressions).hasSize(1)
@@ -201,20 +202,19 @@ class PgNodeTreeParserTest {
           {RANGETBLENTRY :rtekind 1 :relid 0}
         )}
       """.trimIndent()
-      assertThat(parser.parseRangeTableEntries(text).groupExpressions(parser)).hasSize(0)
+      assertThat(parser.parseRangeTableEntries(query(text)).groupExpressions()).hasSize(0)
     }
 
     @Test
-    fun `a truncated groupexprs list returns an empty map without throwing`() {
-      // The :groupexprs opening parenthesis is present but its content is cut off mid-block —
-      // rawListAtDepthOne's balanced-parenthesis scan can never find a matching close, so
-      // this GROUP RTE contributes nothing.
+    fun `a truncated groupexprs list is not a node tree`() {
+      // The :groupexprs opening parenthesis is present but its content is cut off mid-block, so the
+      // text has no matching close.
       val text = """
         {QUERY :rtable (
           {RANGETBLENTRY :eref {ALIAS :aliasname *GROUP* :colnames ("k")} :rtekind 9 :groupexprs (
             {FUNCEXPR :funcid 481 :args (
       """.trimIndent()
-      assertThat(parser.parseRangeTableEntries(text).groupExpressions(parser)).hasSize(0)
+      assertThat(parser.parseQuery(text)).isNull()
     }
 
     @Test
@@ -233,7 +233,7 @@ class PgNodeTreeParserTest {
           )}
         )}
       """.trimIndent()
-      val result = parser.parseRangeTableEntries(text).groupExpressions(parser)
+      val result = parser.parseRangeTableEntries(query(text)).groupExpressions()
       val groupExpressions = result.getValue(2)
       assertThat(groupExpressions).hasSize(2)
       val first = groupExpressions[0] as PgNodeExpression.Var
@@ -246,8 +246,8 @@ class PgNodeTreeParserTest {
     @Test
     fun `groupRteMap and groupExpressions intentionally disagree on a non-Var grouping expression`() {
       // The grouping key is `0::bigint`'s FUNCEXPR cast, wrapping a VAR.
-      // groupRteMap's textual scan reaches past the FUNCEXPR to the first :varno/:varattno it finds
-      // — the nested VAR's — while groupExpressions keeps the full FuncExpr node.
+      // groupRteMap reaches past the FUNCEXPR to the first VAR node it finds — the nested VAR —
+      // while groupExpressions keeps the full FuncExpr node.
       val text = """
         {QUERY :rtable (
           {RANGETBLENTRY :rtekind 0 :relid 24819 :relkind r}
@@ -260,10 +260,10 @@ class PgNodeTreeParserTest {
           )}
         )}
       """.trimIndent()
-      val rangeTableEntries = parser.parseRangeTableEntries(text)
-      val groupRteMap = rangeTableEntries.groupRteMap(parser)
+      val rangeTableEntries = parser.parseRangeTableEntries(query(text))
+      val groupRteMap = rangeTableEntries.groupRteMap()
       assertThat(groupRteMap[2 to 1]).isEqualTo(1 to 2)
-      val groupExpressions = rangeTableEntries.groupExpressions(parser)
+      val groupExpressions = rangeTableEntries.groupExpressions()
       val functionCall = groupExpressions.getValue(2)[0] as PgNodeExpression.FuncExpr
       assertThat(functionCall.functionOid).isEqualTo(481)
     }
@@ -283,9 +283,9 @@ class PgNodeTreeParserTest {
       "{PARAM :paramkind 2 :paramid 1 :location -1}) :location -1}"
 
     @Test
-    fun `subselect block is captured verbatim, including a nested brace and a backslash-escaped closing brace`() {
+    fun `subselect node keeps a nested brace and a backslash-escaped closing brace`() {
       // The :resname k\}x below contains a backslash-escaped, literal `}` — see the class-level
-      // note on backslash escaping. A non-escape-aware balanced-brace scan would close the
+      // note on backslash escaping. A reader that is not escape-aware would close the
       // enclosing TARGETENTRY (and therefore the whole subselect QUERY block) too early, right at
       // that escaped brace, truncating everything after it (":resjunk false}) :setOperations <>}").
       val subselectBlock = """{QUERY :targetList (""" +
@@ -293,8 +293,8 @@ class PgNodeTreeParserTest {
         """) :setOperations <>}"""
       val text = "{SUBLINK :subLinkType 2 :subLinkId 0 :testexpr $anyOpexprTestexpr :operName (\"=\") " +
         ":subselect $subselectBlock :location -1}"
-      val result = parser.parseExpression(text) as PgNodeExpression.SubLink
-      assertThat(result.subselectBlock).isEqualTo(subselectBlock)
+      val result = parseExpression(text) as PgNodeExpression.SubLink
+      assertThat(result.subselectBlock).isEqualTo(parsePgNodeValue(subselectBlock))
     }
 
     @Test
@@ -303,7 +303,7 @@ class PgNodeTreeParserTest {
         ":subselect {QUERY :targetList (" +
         "{TARGETENTRY :expr {VAR :varno 1 :varattno 1 :varlevelsup 0 :location -1} :resno 1 :resname v " +
         ":resjunk false}) :setOperations <>} :location -1}"
-      val result = parser.parseExpression(text) as PgNodeExpression.SubLink
+      val result = parseExpression(text) as PgNodeExpression.SubLink
       assertThat(result.testExpressionOperatorOid).isEqualTo(67)
     }
 
@@ -322,14 +322,14 @@ class PgNodeTreeParserTest {
         ":subselect {QUERY :targetList (" +
         "{TARGETENTRY :expr {VAR :varno 1 :varattno 1 :varlevelsup 0 :location -1} :resno 1 :resname p " +
         ":resjunk false}) :setOperations <>} :location -1}"
-      val result = parser.parseExpression(text) as PgNodeExpression.SubLink
+      val result = parseExpression(text) as PgNodeExpression.SubLink
       assertThat(result.testExpressionOperatorOid).isNull()
     }
 
     @Test
     fun `an ANY sublink with no subselect yields null, not a crash`() {
       val text = "{SUBLINK :subLinkType 2 :subLinkId 0 :testexpr $anyOpexprTestexpr :operName (\"=\") :location -1}"
-      val result = parser.parseExpression(text) as PgNodeExpression.SubLink
+      val result = parseExpression(text) as PgNodeExpression.SubLink
       assertThat(result.subselectBlock).isNull()
     }
 
@@ -349,7 +349,7 @@ class PgNodeTreeParserTest {
         ":subselect {QUERY :targetList (" +
         "{TARGETENTRY :expr {VAR :varno 1 :varattno 1 :varlevelsup 0 :location -1} :resno 1 :resname v " +
         ":resjunk false}) :setOperations <>} :location -1}"
-      val result = parser.parseExpression(text) as PgNodeExpression.SubLink
+      val result = parseExpression(text) as PgNodeExpression.SubLink
       assertThat(result.outerOperand).isNull()
       assertThat(result.testExpressionOperatorOid).isNull()
     }
@@ -358,12 +358,10 @@ class PgNodeTreeParserTest {
   @Nested
   inner class DepthAwareFieldExtraction {
 
-    // fieldAtDepthOne must find a field at brace depth 1 of the node it is given, not the
-    // first textual occurrence of that field name anywhere in the text — several node types have
-    // an earlier-serialized field whose own value can legally contain another node of the same
-    // type, carrying the same field name, nested deeper. A first-match indexOf scan finds that
-    // nested (wrong) occurrence whenever the earlier field's value textually precedes the node's
-    // own later field of that name, silently proving the wrong subtree.
+    // A field is read from the node that owns it. Several node types have an earlier-serialized field whose
+    // value can contain another node of the same type, carrying the same field name, nested deeper. A
+    // first-match indexOf scan finds that nested occurrence whenever it textually precedes the node's own
+    // later field of that name, silently proving the wrong subtree.
 
     @Test
     fun `a SUBLINK's testexpr containing a nested SUBLINK does not shadow the outer subselect`() {
@@ -385,8 +383,8 @@ class PgNodeTreeParserTest {
         "{PARAM :paramkind 2 :paramid 1 :location -1}) :location -1}"
       val outerText = "{SUBLINK :subLinkType 2 :subLinkId 0 :testexpr $outerTestexpr :operName (\"=\") " +
         ":subselect $outerSubselect :location -1}"
-      val result = parser.parseExpression(outerText) as PgNodeExpression.SubLink
-      assertThat(result.subselectBlock).isEqualTo(outerSubselect)
+      val result = parseExpression(outerText) as PgNodeExpression.SubLink
+      assertThat(result.subselectBlock).isEqualTo(parsePgNodeValue(outerSubselect))
     }
 
     @Test
@@ -399,7 +397,7 @@ class PgNodeTreeParserTest {
         ":result {VAR :varno 200 :varattno 1 :varlevelsup 0 :location -1} :location -1}"
       val outerText = "{CASEEXPR :casetype 23 :arg <> :args ($outerCaseWhen) " +
         ":defresult {VAR :varno 201 :varattno 1 :varlevelsup 0 :location -1} :location -1}"
-      val result = parser.parseExpression(outerText) as PgNodeExpression.CaseExpr
+      val result = parseExpression(outerText) as PgNodeExpression.CaseExpr
       val resultVar = result.resultExpressions.single() as PgNodeExpression.Var
       assertThat(resultVar.varno).isEqualTo(200)
       val defaultVar = result.defaultResult as PgNodeExpression.Var
@@ -421,7 +419,7 @@ class PgNodeTreeParserTest {
         ":location -1} :location -1}"
       val outerText = "{JSONEXPR :op 2 :formatted_expr $innerJsonExpr :on_empty $outerOnEmpty " +
         ":on_error $outerOnError :location -1}"
-      val result = parser.parseExpression(outerText) as PgNodeExpression.JsonExpr
+      val result = parseExpression(outerText) as PgNodeExpression.JsonExpr
       val onEmptyVar = result.onEmptyDefault as PgNodeExpression.Var
       assertThat(onEmptyVar.varno).isEqualTo(902)
       val onErrorVar = result.onErrorDefault as PgNodeExpression.Var
@@ -442,11 +440,11 @@ class PgNodeTreeParserTest {
       // offset), so this equality must hold across two Consts whose :location values genuinely
       // differ. Pinning this at the unit level makes a change that adds a location-like field to
       // Const fail fast and obviously, without a live database.
-      val first = parser.parseExpression(
+      val first = parseExpression(
         "{CONST :consttype 25 :consttypmod -1 :constcollid 100 :constlen -1 " +
           ":constbyval false :constisnull false :location 42 :constvalue 5 [ 20 0 0 0 45 ]}",
       )
-      val second = parser.parseExpression(
+      val second = parseExpression(
         "{CONST :consttype 25 :consttypmod -1 :constcollid 100 :constlen -1 " +
           ":constbyval false :constisnull false :location 137 :constvalue 5 [ 20 0 0 0 45 ]}",
       )
@@ -467,7 +465,7 @@ class PgNodeTreeParserTest {
            :ctelevelsup 1 :self_reference false}
         )}
       """.trimIndent()
-      val result = parser.parseRangeTableEntries(text).cteReferences()
+      val result = parser.parseRangeTableEntries(query(text)).cteReferences()
       assertThat(result).hasSize(1)
       val reference = result.getValue(1)
       assertThat(reference.name).isEqualTo("c")
@@ -484,7 +482,7 @@ class PgNodeTreeParserTest {
            :self_reference false}
         )}
       """.trimIndent()
-      val result = parser.parseRangeTableEntries(text).cteReferences()
+      val result = parser.parseRangeTableEntries(query(text)).cteReferences()
       assertThat(result).hasSize(1)
       val reference = result.getValue(1)
       assertThat(reference.name).isEqualTo("c")
@@ -502,7 +500,7 @@ class PgNodeTreeParserTest {
         "{CONST :consttype 23 :constisnull false :location -1}) :func <> :coercion <> " +
         ":returning {JSONRETURNING :format {JSONFORMAT :format_type 1 :encoding 0 :location -1} " +
         ":typid 114 :typmod -1} :absent_on_null false :unique false :location -1}"
-      val result = parser.parseExpression(text) as PgNodeExpression.JsonConstructorExpr
+      val result = parseExpression(text) as PgNodeExpression.JsonConstructorExpr
       assertThat(result.type).isEqualTo(PgNodeExpression.JSON_CONSTRUCTOR_TYPE_OBJECT)
       assertThat(result.arguments).hasSize(2)
       assertThat(result.function).isNull()
@@ -521,7 +519,7 @@ class PgNodeTreeParserTest {
         ":aggpresorted false :agglevelsup 0 :aggsplit 0 :aggno -1 :aggtransno -1 :location -1} " +
         ":coercion <> :returning {JSONRETURNING :format {JSONFORMAT :format_type 1 :encoding 0 " +
         ":location -1} :typid 114 :typmod -1} :absent_on_null false :unique false :location -1}"
-      val result = parser.parseExpression(text) as PgNodeExpression.JsonConstructorExpr
+      val result = parseExpression(text) as PgNodeExpression.JsonConstructorExpr
       assertThat(result.type).isEqualTo(PgNodeExpression.JSON_CONSTRUCTOR_TYPE_OBJECTAGG)
       assertThat(result.arguments).hasSize(0)
       val function = result.function as PgNodeExpression.Aggref
@@ -540,7 +538,7 @@ class PgNodeTreeParserTest {
         ":format {JSONFORMAT :format_type 0 :encoding 0 :location -1}}) :func <> :coercion <> " +
         ":returning {JSONRETURNING :format {JSONFORMAT :format_type 1 :encoding 0 :location -1} " +
         ":typid 114 :typmod -1} :absent_on_null false :unique false :location -1}"
-      val result = parser.parseExpression(text) as PgNodeExpression.JsonConstructorExpr
+      val result = parseExpression(text) as PgNodeExpression.JsonConstructorExpr
       assertThat(result.type).isEqualTo(PgNodeExpression.JSON_CONSTRUCTOR_TYPE_PARSE)
       assertThat(result.arguments).hasSize(1)
       val coercion = result.arguments.single() as PgNodeExpression.CoerceViaIo
@@ -553,7 +551,7 @@ class PgNodeTreeParserTest {
     fun `a JSONVALUEEXPR missing formatted_expr degrades to Unknown rather than throwing`() {
       val text = "{JSONVALUEEXPR :raw_expr {CONST :consttype 25 :constisnull false :location -1} " +
         ":format {JSONFORMAT :format_type 0 :encoding 0 :location -1}}"
-      val result = parser.parseExpression(text) as PgNodeExpression.Unknown
+      val result = parseExpression(text) as PgNodeExpression.Unknown
       assertThat(result.nodeType).isEqualTo("PARSE_ERROR")
     }
   }
@@ -580,7 +578,7 @@ class PgNodeTreeParserTest {
         ":constisnull false :location -1 :constvalue 4 [ 1 0 0 0 0 0 0 0 ]}) :location -1} " +
         ":aggstar true :aggvariadic false :aggkind n :aggpresorted false :agglevelsup 0 :aggsplit 0 " +
         ":aggno -1 :aggtransno -1 :location -1}"
-      val result = parser.parseExpression(text) as PgNodeExpression.Aggref
+      val result = parseExpression(text) as PgNodeExpression.Aggref
       assertThat(result.aggregateFunctionOid).isEqualTo(2803)
       assertThat(result.arguments).hasSize(0)
     }
@@ -603,7 +601,7 @@ class PgNodeTreeParserTest {
         ":nulls_first false :hashable true}) :aggdistinct <> :aggfilter <> :aggstar false " +
         ":aggvariadic false :aggkind o :aggpresorted false :agglevelsup 0 :aggsplit 0 :aggno -1 " +
         ":aggtransno -1 :location -1}"
-      val result = parser.parseExpression(text) as PgNodeExpression.Aggref
+      val result = parseExpression(text) as PgNodeExpression.Aggref
       assertThat(result.aggregateFunctionOid).isEqualTo(3974)
       assertThat(result.arguments).hasSize(1)
       val argumentFunction = result.arguments.single() as PgNodeExpression.FuncExpr
@@ -629,7 +627,7 @@ class PgNodeTreeParserTest {
           {TARGETENTRY :expr {CONST :constisnull false} :resno 2 :resname name :resjunk false}
         )}
       """.trimIndent()
-      val result = parser.resultProjection(text)
+      val result = parser.resultProjection(query(text))
       assertThat(result.fromReturningList).isTrue()
       assertThat(result.entries).hasSize(2)
       assertThat(result.entries[0].resultName).isEqualTo("id")
@@ -643,7 +641,7 @@ class PgNodeTreeParserTest {
           {TARGETENTRY :expr {CONST :constisnull false} :resno 1 :resname name :resjunk false}
         )}
       """.trimIndent()
-      val result = parser.resultProjection(text)
+      val result = parser.resultProjection(query(text))
       assertThat(result.fromReturningList).isFalse()
       assertThat(result.entries).hasSize(1)
       assertThat(result.entries[0].resultName).isEqualTo("name")
@@ -657,7 +655,7 @@ class PgNodeTreeParserTest {
           {TARGETENTRY :expr {CONST :constisnull false} :resno 2 :resname sortkey :resjunk true}
         )}
       """.trimIndent()
-      val result = parser.resultProjection(text)
+      val result = parser.resultProjection(query(text))
       assertThat(result.fromReturningList).isTrue()
       assertThat(result.entries).hasSize(1)
       assertThat(result.entries[0].resultName).isEqualTo("id")
@@ -671,7 +669,7 @@ class PgNodeTreeParserTest {
           {TARGETENTRY :expr {CONST :constisnull false} :resno 1 :resname first :resjunk false}
         )}
       """.trimIndent()
-      val result = parser.resultProjection(text)
+      val result = parser.resultProjection(query(text))
       assertThat(result.entries).hasSize(2)
       assertThat(result.entries[0].resultName).isEqualTo("first")
       assertThat(result.entries[1].resultName).isEqualTo("second")
@@ -686,16 +684,14 @@ class PgNodeTreeParserTest {
           {TARGETENTRY :expr {CONST :constisnull false} :resno 1 :resname sortkey :resjunk true}
         )}
       """.trimIndent()
-      val result = parser.resultProjection(text)
+      val result = parser.resultProjection(query(text))
       assertThat(result.fromReturningList).isTrue()
       assertThat(result.entries).hasSize(0)
     }
 
     @Test
-    fun `malformed input reports fromReturningList false with empty entries`() {
-      val result = parser.resultProjection("not a node tree at all")
-      assertThat(result.fromReturningList).isFalse()
-      assertThat(result.entries).hasSize(0)
+    fun `malformed input is not a node tree`() {
+      assertThat(parser.parseQuery("not a node tree at all")).isNull()
     }
   }
 }

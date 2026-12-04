@@ -191,7 +191,8 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
     val substitutedSql =
       buildViewSqlWithSentinels(connection, parsedSql) ?: replaceParameterPlaceholders(parsedSql) { "NULL" }
     return try {
-      withProsqlbodyNodeTree(connection, substitutedSql) { nodeTree ->
+      withProsqlbodyNodeTree(connection, substitutedSql) { nodeTreeText ->
+        val nodeTree = nodeTreeParser.parseQuery(nodeTreeText) ?: return null
         // '?' in sql, not substitutedSql: a sentinel-substituted CONST is byte-identical to a
         // hand-written literal once embedded in the SQL text — the parsed tree retains no memory
         // of which one it was. `trustAssignedExpressions` is `false` whenever the original sql had
@@ -237,7 +238,7 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
    *   merged join column) or the OID/attnum pair is absent from the catalog map for any other
    *   reason. The caller must treat `null` as "fall back to the ordinary resolution", never guess.
    */
-  private fun resolveOriginalColumnNames(nodeTree: String): List<String?> =
+  private fun resolveOriginalColumnNames(nodeTree: PgNodeValue.Node): List<String?> =
     nodeTreeParser.resultProjection(nodeTree).entries.map { entry ->
       if (entry.originalTableOid == 0 || entry.originalColumnNumber == 0) {
         null
@@ -247,9 +248,9 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
     }
 
   /**
-   * Computes per-column nullability for one statement block: [block] is the `pg_rewrite.ev_action`
-   * text of a temporary view, the `pg_proc.prosqlbody` text of a temporary probe function, or a
-   * CTE body extracted from either; all share the same post-parse-analysis `{QUERY ...}` node shape.
+   * Computes per-column nullability for one statement block: [block] is the `QUERY` node of a temporary
+   * view's `pg_rewrite.ev_action`, of a temporary probe function's `pg_proc.prosqlbody`, or of a CTE body
+   * extracted from either; all share the same post-parse-analysis node shape.
    *
    * Reads [PgNodeTreeParser.resultProjection]'s entries: the `RETURNING` projection of an
    * `INSERT`/`UPDATE`/`DELETE`/`MERGE ... RETURNING`, otherwise the `:targetList` of every plain
@@ -267,7 +268,7 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
    *   relations could not be resolved. An empty list means [block] has no result columns.
    */
   private fun analyzeStatementBlock(
-    block: String,
+    block: PgNodeValue.Node,
     enclosingCtes: Map<String, List<Boolean>>,
     @Language("PostgreSQL") mergeSql: String?,
     trustAssignedExpressions: Boolean,
@@ -381,11 +382,13 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
   }
 
   /**
-   * Analyzes [nodeTree], the `_RETURN` rule of view [relid].
+   * Analyzes [nodeTreeText], the `_RETURN` rule of view [relid].
    *
-   * @return one nullable flag per target-list entry, or `null` when analysis throws [SQLException].
+   * @return one nullable flag per target-list entry, or `null` when [nodeTreeText] is not a node tree or analysis
+   *   throws [SQLException].
    */
-  private fun analyzeViewOrSetOperationNodeTree(relid: Int, nodeTree: String): List<Boolean>? = try {
+  private fun analyzeViewOrSetOperationNodeTree(relid: Int, nodeTreeText: String): List<Boolean>? = try {
+    val nodeTree = nodeTreeParser.parseQuery(nodeTreeText) ?: return null
     if (nodeTreeParser.hasSetOperations(nodeTree)) {
       // A top-level UNION ALL/INTERSECT/EXCEPT must be resolved branch-by-branch and OR-combined.
       // The synthetic name cannot collide with a CTE declared inside the view's own body, so
@@ -455,7 +458,7 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
 
   /**
    * Backs [NodeTreeNullabilityAnalyzer]'s `isSubLinkSubqueryColumnNotNull` callback: `true` when
-   * [subselectBlock] — the raw `{QUERY ...}` text of an `ANY_SUBLINK`'s or `ALL_SUBLINK`'s
+   * [subselectBlock] — the `QUERY` node of an `ANY_SUBLINK`'s or `ALL_SUBLINK`'s
    * `:subselect` — produces exactly one non-junk output column and that column is provably non-null.
    *
    * Set-operation subselects (`UNION`/`INTERSECT`/`EXCEPT`) are rejected outright: tracing through
@@ -467,7 +470,7 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
    *   `SubLink` nested inside another `SubLink`'s subselect cannot recurse indefinitely.
    */
   private fun subLinkSubqueryColumnNotNull(
-    subselectBlock: String,
+    subselectBlock: PgNodeValue.Node,
     resolvedCtes: Map<String, List<Boolean>>,
     depth: Int,
   ): Boolean {
@@ -482,14 +485,15 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
    * forced nullable: a plain `DELETE` never has a `NEW` row at all; a `MERGE` might not, depending
    * on which `WHEN` clause matched a given result row.
    */
-  private fun forcesNewNullable(nodeTree: String): Boolean = when (nodeTreeParser.parseCommandType(nodeTree)) {
-    CommandType.DELETE -> true
-    // Only a MERGE with at least one DELETE action can leave no new row behind for some result
-    // row. A MERGE with only UPDATE/INSERT actions always writes or inserts a row, so NEW is
-    // exactly as trustworthy there as an ordinary column.
-    CommandType.MERGE -> nodeTreeParser.hasDeleteMergeAction(nodeTree)
-    else -> false
-  }
+  private fun forcesNewNullable(nodeTree: PgNodeValue.Node): Boolean =
+    when (nodeTreeParser.parseCommandType(nodeTree)) {
+      CommandType.DELETE -> true
+      // Only a MERGE with at least one DELETE action can leave no new row behind for some result
+      // row. A MERGE with only UPDATE/INSERT actions always writes or inserts a row, so NEW is
+      // exactly as trustworthy there as an ordinary column.
+      CommandType.MERGE -> nodeTreeParser.hasDeleteMergeAction(nodeTree)
+      else -> false
+    }
 
   /**
    * Analyzes every CTE declared in [nodeTree]'s own `:cteList` and returns each one's per-column
@@ -501,7 +505,7 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
    * regardless of which nesting level actually references it.
    */
   private fun resolveCteBodies(
-    nodeTree: String,
+    nodeTree: PgNodeValue.Node,
     @Language("PostgreSQL") mergeSql: String?,
   ): Map<String, List<Boolean>> {
     val cteDefinitions = nodeTreeParser.parseCteList(nodeTree)
@@ -552,7 +556,7 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
    *   output column, in `SELECT` order.
    */
   private fun analyzeSetOperationBranches(
-    queryBlock: String,
+    queryBlock: PgNodeValue.Node,
     previouslyResolved: Map<String, List<Boolean>>,
     cteName: String,
   ): List<Boolean>? {
@@ -622,7 +626,7 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
    *   without statement text, which is correct for a block that cannot declare a data-modifying CTE.
    */
   private fun buildQueryBlockScope(
-    queryBlock: String,
+    queryBlock: PgNodeValue.Node,
     enclosingCtes: Map<String, List<Boolean>>,
     depth: Int,
     mergeAbsentVarnos: Map<Int, Boolean> = emptyMap(),
@@ -634,7 +638,7 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
     val groupRteMap = if (hasGroupingSets) {
       emptyMap()
     } else {
-      rangeTableEntries.groupRteMap(nodeTreeParser)
+      rangeTableEntries.groupRteMap()
     }
     val subqueryColumnNotNull = buildSubqueryColumnNotNull(queryBlock, ownCtes, depth = depth)
     val cteReferences = rangeTableEntries.cteReferences()
@@ -662,7 +666,7 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
   }
 
   private fun buildCteBodyAnalyzer(
-    queryBlock: String,
+    queryBlock: PgNodeValue.Node,
     previouslyResolved: Map<String, List<Boolean>>,
   ): NodeTreeNullabilityAnalyzer = buildAnalyzer(
     buildQueryBlockScope(queryBlock, previouslyResolved, depth = SUBLINK_ANALYSIS_DEPTH_BUDGET),
@@ -672,14 +676,14 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
    * Builds a map from `(varno, varattno)` to `true` for columns of subquery RTEs that are
    * guaranteed non-null.
    *
-   * For each `rtekind 1` (subquery) entry in the outer query's `:rtable`, extracts the embedded
-   * `:subquery {QUERY ...}` block, recursively analyzes it with the subquery's own range table,
+   * For each `rtekind 1` (subquery) entry in the outer query's `:rtable`, takes the embedded
+   * `:subquery` node, recursively analyzes it with the subquery's own range table,
    * and maps each output column position to its nullability. This lets the outer analyzer
    * correctly evaluate a VAR referencing a subquery derived table (`SELECT s.col FROM (...) s`),
    * which otherwise has no `relid` in the outer range table and would always resolve nullable.
    *
-   * @param nodeTree the `pg_rewrite.ev_action` text of the outer query's temporary view, or a
-   *   nested `{QUERY ...}` block reached via [analyzeQueryBlockNullability] (a `SubLink`'s own
+   * @param nodeTree the `QUERY` node of the outer query's temporary view, or a
+   *   nested `QUERY` node reached via [analyzeQueryBlockNullability] (a `SubLink`'s own
    *   subselect, or a derived table nested inside one)
    * @param resolvedCtes CTE bodies declared directly in [nodeTree]'s own `:cteList`. A subquery
    *   nested inside [nodeTree] can reference one of these via `:ctelevelsup 1` inside its own
@@ -690,7 +694,7 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
    * @return A map from `(varno, varattno)` pairs to `true` when the subquery column is non-null
    */
   private fun buildSubqueryColumnNotNull(
-    nodeTree: String,
+    nodeTree: PgNodeValue.Node,
     resolvedCtes: Map<String, List<Boolean>>,
     depth: Int,
   ): Map<Pair<Int, Int>, Boolean> {
@@ -726,7 +730,7 @@ internal class ColumnNullabilityAnalyzer(private val connection: Connection, pri
    *   already-decremented budget.
    */
   private fun analyzeQueryBlockNullability(
-    queryBlock: String,
+    queryBlock: PgNodeValue.Node,
     resolvedCtes: Map<String, List<Boolean>>,
     depth: Int,
   ): List<Boolean> = buildAnalyzer(buildQueryBlockScope(queryBlock, resolvedCtes, depth = depth))

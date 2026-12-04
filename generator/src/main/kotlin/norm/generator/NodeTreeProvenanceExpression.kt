@@ -29,7 +29,7 @@ import norm.generator.libpgquery.StatementNode
  *   any) — never a sentinel-substituted or deparsed form.
  * @param provenance Where [NodeTreeProvenanceResolver] found the expression; this function is only
  *   called when it is non-`null`.
- * @param cteQueryBlock The `:ctequery` block of the CTE [provenance]'s last hop names, as
+ * @param cteQueryBlock The `:ctequery` node of the CTE [provenance]'s last hop names, as
  *   [ResolvedNodeTreeProvenance.cteQueryBlock] carries it.
  * @param parser The node-tree parser to use; defaults to a fresh, stateless instance.
  * @return The CTE body's expression text as [OutputItem.normalizedExpression] builds it, without comments and with
@@ -38,7 +38,7 @@ import norm.generator.libpgquery.StatementNode
 internal fun resolveNodeTreeProvenanceExpression(
   parsedSql: ParsedSql,
   provenance: NodeTreeColumnProvenance,
-  cteQueryBlock: String,
+  cteQueryBlock: PgNodeValue.Node,
   parser: PgNodeTreeParser = PgNodeTreeParser(),
 ): String? {
   val bodyResultNames = parser.resultProjection(cteQueryBlock).entries.map { it.resultName }

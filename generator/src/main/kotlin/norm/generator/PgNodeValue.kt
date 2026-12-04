@@ -83,10 +83,14 @@ internal fun PgNodeValue.nodesTopDown(): Sequence<PgNodeValue.Node> = walkTopDow
 /**
  * Parses `pg_node_tree` text.
  *
- * A backslash escapes the next character, so an escaped brace, parenthesis, or space is part of an atom (see
- * [PgNodeTreeScanner]'s note on escaping). A token that starts with `:` is a field label unless it is the first value
- * after a label. An `A_CONST` that PostgreSQL writes as `{A_CONST NULL ...}` has no label for the `NULL`, so the node
- * gets the field `isnull` with the value `true`.
+ * PostgreSQL's node writer backslash-escapes `{`, `}`, `(`, `)`, whitespace, and the backslash itself in a string or
+ * identifier value, so a column alias `k}x` is written `k\}x`. A backslash and the character after it are read as that
+ * character alone. A literal newline is a backslash followed by the raw newline.
+ * Field labels are fixed PostgreSQL names and are written unescaped.
+ *
+ * A token that starts with `:` is a field label unless it is the first value after a label. An `A_CONST` that
+ * PostgreSQL writes as `{A_CONST NULL ...}` has no label for the `NULL`, so the node gets the field `isnull` with the
+ * value `true`.
  *
  * @throws IllegalArgumentException if [text] is not a well-formed node tree.
  */

@@ -1,5 +1,7 @@
 package norm.generator
 
+import java.util.IdentityHashMap
+
 /**
  * Recursion budget for [NodeTreeProvenanceResolver]'s chained-CTE follow.
  *
@@ -77,12 +79,15 @@ internal data class NodeTreeColumnProvenance(val hops: List<CteHop>, val bodyPos
 }
 
 /**
- * A [provenance] together with the `:ctequery` block of the CTE its last hop names.
+ * A [provenance] together with the `:ctequery` node of the CTE its last hop names.
  *
  * @property provenance where the column's expression lives in the user's SQL text.
- * @property cteQueryBlock the node-tree text of the body of the CTE [provenance]'s last hop names.
+ * @property cteQueryBlock the `QUERY` node of the body of the CTE [provenance]'s last hop names.
  */
-internal data class ResolvedNodeTreeProvenance(val provenance: NodeTreeColumnProvenance, val cteQueryBlock: String)
+internal data class ResolvedNodeTreeProvenance(
+  val provenance: NodeTreeColumnProvenance,
+  val cteQueryBlock: PgNodeValue.Node,
+)
 
 /**
  * Resolves each of a query's output columns to the CTE body position that expression was written
@@ -103,26 +108,26 @@ internal data class ResolvedNodeTreeProvenance(val provenance: NodeTreeColumnPro
 internal class NodeTreeProvenanceResolver(private val parser: PgNodeTreeParser = PgNodeTreeParser()) {
 
   /**
-   * Resolves every non-junk output column of [nodeTreeText], in `SELECT`/`RETURNING` order, to
+   * Resolves every non-junk output column of [query], in `SELECT`/`RETURNING` order, to
    * either its [ResolvedNodeTreeProvenance] or `null` (no CTE provenance for that column).
    *
    * See [PgNodeTreeParser.resultProjection] for which list this reads.
    *
    * @return one entry per non-junk output column, in position order; every entry is `null` when
-   *   [nodeTreeText]'s outermost statement has a top-level set operation.
+   *   [query]'s outermost statement has a top-level set operation.
    */
-  fun resolveColumnProvenance(nodeTreeText: String): List<ResolvedNodeTreeProvenance?> {
-    val entries = parser.resultProjection(nodeTreeText).entries
+  fun resolveColumnProvenance(query: PgNodeValue.Node): List<ResolvedNodeTreeProvenance?> {
+    val entries = parser.resultProjection(query).entries
     if (entries.isEmpty()) return emptyList()
-    if (parser.hasSetOperations(nodeTreeText)) return entries.map { null }
-    // A single-frame stack: nodeTreeText's own :cteList is the only scope until the walk
+    if (parser.hasSetOperations(query)) return entries.map { null }
+    // A single-frame stack: query's own :cteList is the only scope until the walk
     // descends into a CTE body.
-    val outermostScope = CteScopeStack(parser.parseCteList(nodeTreeText).associateBy { it.name })
-    // Every column's walk starts from nodeTreeText's own range table and re-enters the same CTE
-    // bodies. Parsing each block once keeps the cost proportional to the number of distinct blocks.
-    // The cache is local to this call.
-    val rangeTables = mutableMapOf<String, Map<Int, RangeTableEntry>>()
-    return entries.map { entry -> resolveVar(entry.expression, nodeTreeText, outermostScope, rangeTables) }
+    val outermostScope = CteScopeStack(parser.parseCteList(query).associateBy { it.name })
+    // Every column's walk starts from query's own range table and re-enters the same CTE
+    // bodies. Reading each block's range table once keeps the cost proportional to the number of distinct blocks.
+    // The cache is local to this call. It is keyed by node identity because structural equality walks the subtree.
+    val rangeTables = IdentityHashMap<PgNodeValue.Node, Map<Int, RangeTableEntry>>()
+    return entries.map { entry -> resolveVar(entry.expression, query, outermostScope, rangeTables) }
   }
 
   /**
@@ -142,16 +147,16 @@ internal class NodeTreeProvenanceResolver(private val parser: PgNodeTreeParser =
    * [scopeStack] tracks lexical `WITH`-clause nesting; see [CteScopeStack] for the invariant it
    * maintains as the walk enters each CTE's body.
    *
-   * [rangeTables] holds each already-parsed query block's range table, keyed by that block's text.
+   * [rangeTables] holds each query block's already-read range table, keyed by that block's node.
    * The caller owns it and shares one instance across the columns of a single
    * [resolveColumnProvenance] call; entries are read, never modified, so a block reached by more
-   * than one column is parsed once.
+   * than one column is read once.
    */
   private fun resolveVar(
     expression: PgNodeExpression,
-    queryBlock: String,
+    queryBlock: PgNodeValue.Node,
     scopeStack: CteScopeStack<Map<String, NodeTreeCteDefinition>>,
-    rangeTables: MutableMap<String, Map<Int, RangeTableEntry>>,
+    rangeTables: MutableMap<PgNodeValue.Node, Map<Int, RangeTableEntry>>,
   ): ResolvedNodeTreeProvenance? {
     var currentQueryBlock = queryBlock
     var currentScopeStack = scopeStack

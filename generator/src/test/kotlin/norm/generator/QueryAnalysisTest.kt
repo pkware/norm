@@ -1774,10 +1774,8 @@ class QueryAnalysisTest {
     }
 
     // A `}`, `{`, or `\` in a column alias is backslash-escaped by Postgres in the raw node-tree
-    // text (e.g. an alias `k}x` is written as `:resname k\}x`). PgNodeTreeParser's brace-counting
-    // scanners must skip escaped pairs, or an escaped brace derails brace-depth tracking and
-    // hasGroupingSets silently returns `false` for the whole query block — not just the offending
-    // column, since the scan that finds `:groupingSets` runs once over the entire node tree.
+    // text (e.g. an alias `k}x` is written as `:resname k\}x`). The node-tree reader keeps an
+    // escaped pair inside the alias. An escaped brace read as structure would end the node early.
 
     @Test
     fun `a closing brace in the grouping key's own alias does not defeat the fix`() {
@@ -2957,11 +2955,10 @@ class QueryAnalysisTest {
     @Test
     fun `two levels of nested ANY sublinks resolve to a precise NOT NULL, well within the depth budget`() {
       // Two levels of ANY_SUBLINK nesting terminate and resolve correctly. This alone does not pin
-      // the depth guard's necessity — a sublink's :subselect is always a genuine substring of its
-      // parent's own text (see PgNodeTreeParser), so this recursion is provably bounded by input
-      // length regardless of any explicit budget, and two levels resolve identically with the
-      // budget removed entirely. See the next test for a case that actually depends on the budget's
-      // value.
+      // the depth guard's necessity — a sublink's :subselect is always a genuine subtree of its
+      // parent's own node, so this recursion is bounded by input size whatever the explicit budget,
+      // and two levels resolve identically with the budget removed entirely. The next test depends
+      // on the budget's value.
       val query = analyzeWithSchema(
         """
         CREATE TABLE t (id INT NOT NULL, a BOOLEAN NOT NULL);
@@ -5634,7 +5631,7 @@ class QueryAnalysisTest {
       // The USING source is the base table "a", so the MERGE is analyzed,
       // and "aval" and "id" are plain column references reported NOT NULL from their own catalog
       // constraints. "act" is a bare `merge_action()` call, which PostgreSQL emits as a
-      // `MERGESUPPORTFUNC` node; `PgNodeTreeParser.parseExpression` has no case for that node kind,
+      // `MERGESUPPORTFUNC` node; `PgNodeExpressionParser.parseExpression` has no case for that node kind,
       // so it becomes a `PgNodeExpression.Unknown` and is reported nullable. The node carries no
       // `:funcid`, so the safe-list and strictness legs are never consulted at all. On real Postgres, with a
       // matched row and no WHEN NOT MATCHED branch — every returned row genuinely has a target and
@@ -5665,7 +5662,7 @@ class QueryAnalysisTest {
       // NULL from their own catalog constraints, and PostgreSQL's own star expansion
       // (`PgNodeTreeParser.parseReturningList`) supplies all four regardless of how many relations
       // the MERGE reads from. "merge_action()" is, as in the test above, a `MERGESUPPORTFUNC`
-      // node that `PgNodeTreeParser.parseExpression` does not recognize, so it becomes a
+      // node that `PgNodeExpressionParser.parseExpression` does not recognize, so it becomes a
       // `PgNodeExpression.Unknown` and is reported nullable — the same answer, for the same
       // reason, as the single-column case above.
       val query = analyzeWithSchema(
@@ -7277,7 +7274,8 @@ class QueryAnalysisTest {
               resultSet.getString(1)
             }
           }
-          val entries = PgNodeTreeParser().parseTargetList(nodeTree)
+          val parser = PgNodeTreeParser()
+          val entries = parser.parseTargetList(requireNotNull(parser.parseQuery(nodeTree)))
           return entries.single { !it.isJunk }.expression as PgNodeExpression.JsonConstructorExpr
         } finally {
           connection.createStatement().use { it.execute("DROP SCHEMA $schemaName CASCADE") }
@@ -9640,58 +9638,29 @@ class QueryAnalysisTest {
 
     @Test
     fun `unknown node type produces Unknown expression`() {
-      val parser = PgNodeTreeParser()
-      val result = parser.parseExpression("{WEIRDNODE :field 42}")
+      val result = PgNodeExpressionParser.parseExpression(parsePgNodeValue("{WEIRDNODE :field 42}") as PgNodeValue.Node)
       assertThat(result is PgNodeExpression.Unknown).isTrue()
       assertThat((result as PgNodeExpression.Unknown).nodeType).isEqualTo("WEIRDNODE")
     }
 
     @Test
-    fun `malformed input produces Unknown PARSE_ERROR`() {
-      val parser = PgNodeTreeParser()
-      val result = parser.parseExpression("not a valid node tree")
+    fun `a node missing a required field produces Unknown PARSE_ERROR`() {
+      val result = PgNodeExpressionParser.parseExpression(parsePgNodeValue("{VAR :varlevelsup 0}") as PgNodeValue.Node)
       assertThat(result is PgNodeExpression.Unknown).isTrue()
       assertThat((result as PgNodeExpression.Unknown).nodeType).isEqualTo("PARSE_ERROR")
     }
 
     @Test
-    fun `parseTargetList returns empty for malformed input`() {
+    fun `parseQuery returns null for malformed input`() {
       val parser = PgNodeTreeParser()
-      val result = parser.parseTargetList("malformed")
-      assertThat(result).hasSize(0)
-    }
-
-    @Test
-    fun `baseRelations returns empty for malformed input`() {
-      val parser = PgNodeTreeParser()
-      val result = parser.parseRangeTableEntries("malformed").baseRelations()
-      assertThat(result).hasSize(0)
-    }
-
-    @Test
-    fun `groupRteMap returns empty for malformed input`() {
-      val parser = PgNodeTreeParser()
-      val result = parser.parseRangeTableEntries("malformed").groupRteMap(parser)
-      assertThat(result).hasSize(0)
-    }
-
-    @Test
-    fun `hasGroupingSets returns false for malformed input`() {
-      val parser = PgNodeTreeParser()
-      assertThat(parser.hasGroupingSets("malformed")).isFalse()
-    }
-
-    @Test
-    fun `parseWhereQuals returns null for malformed input`() {
-      val parser = PgNodeTreeParser()
-      assertThat(parser.parseWhereQuals("malformed")).isEqualTo(null)
+      assertThat(parser.parseQuery("malformed")).isNull()
     }
 
     @Test
     fun `parseWhereQuals returns null when quals is empty`() {
       val parser = PgNodeTreeParser()
       val nodeTree = "{QUERY :jointree {FROMEXPR :fromlist ({RANGETBLREF :rtindex 1}) :quals <>}}"
-      assertThat(parser.parseWhereQuals(nodeTree)).isEqualTo(null)
+      assertThat(parser.parseWhereQuals(requireNotNull(parser.parseQuery(nodeTree)))).isEqualTo(null)
     }
 
     @Test

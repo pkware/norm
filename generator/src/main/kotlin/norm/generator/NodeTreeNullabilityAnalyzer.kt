@@ -4,10 +4,10 @@ package norm.generator
 internal const val MAX_EXPRESSION_DEPTH = 100
 
 /**
- * Evaluates nullability of result columns from a PostgreSQL `pg_node_tree` text
+ * Evaluates nullability of result columns from a parsed PostgreSQL `pg_node_tree`
  * (from `pg_rewrite.ev_action` or `pg_proc.prosqlbody`).
  *
- * Uses [PgNodeTreeParser] to parse the `:targetList` and then recursively evaluates each
+ * Uses [PgNodeTreeParser] to read the `:targetList` and then recursively evaluates each
  * expression via [isNonNull]. This covers outer-join-induced nullability (VAR nodes with
  * non-empty `varnullingrels`), aggregate nullability, strict-function propagation, and more.
  *
@@ -19,8 +19,8 @@ internal const val MAX_EXPRESSION_DEPTH = 100
  *   forces a result column nullable when it is itself a grouping key, or when its expression is not
  *   provably immune to the grouping-set null-extension mechanism. Defaults to `false` (ordinary
  *   [isNonNull] evaluation only) for query blocks without grouping sets.
- * @property isSubLinkSubqueryColumnNotNull Returns `true` when [subselectBlock] — the raw `{QUERY ...}`
- *   text of an `ANY_SUBLINK`'s or `ALL_SUBLINK`'s `:subselect` (see
+ * @property isSubLinkSubqueryColumnNotNull Returns `true` when [subselectBlock] — the `QUERY` node
+ *   of an `ANY_SUBLINK`'s or `ALL_SUBLINK`'s `:subselect` (see
  *   [PgNodeExpression.SubLink.subselectBlock]) — produces exactly one non-junk output column and
  *   that column is provably non-null. Defaults to `{ false }`: every construction site that does
  *   not wire this callback stays conservative (nullable), which is also correct for a nested
@@ -38,7 +38,7 @@ internal const val MAX_EXPRESSION_DEPTH = 100
 internal class NodeTreeNullabilityAnalyzer(
   private val functionFacts: FunctionNullabilityFacts,
   private val isSourceColumnNotNull: (varno: Int, varattno: Int) -> Boolean,
-  private val isSubLinkSubqueryColumnNotNull: (subselectBlock: String) -> Boolean = { false },
+  private val isSubLinkSubqueryColumnNotNull: (subselectBlock: PgNodeValue.Node) -> Boolean = { false },
   private val hasGroupingSets: Boolean = false,
   private val forceNewNullable: Boolean = false,
 ) {
@@ -47,9 +47,9 @@ internal class NodeTreeNullabilityAnalyzer(
   private val groupingSetNullExtension = GroupingSetNullExtension(functionFacts)
 
   /**
-   * Extracts per-column nullability from a `pg_node_tree` text using full expression evaluation.
+   * Extracts per-column nullability from a `QUERY` node using full expression evaluation.
    *
-   * Uses [PgNodeTreeParser] to parse the target list, then evaluates each non-junk entry with
+   * Uses [PgNodeTreeParser] to read the target list, then evaluates each non-junk entry with
    * [isNonNull]. Returns `true` (nullable) when `isNonNull` returns `false`.
    *
    * Before that, every target-list entry's expression is run through [substituteGroupRteVars]
@@ -62,14 +62,14 @@ internal class NodeTreeNullabilityAnalyzer(
    * The caller must fold CTE column not-null information into [isSourceColumnNotNull] so that `Var`
    * nodes referencing CTE range-table entries resolve correctly.
    *
-   * @param nodeTreeText the raw text value of `pg_rewrite.ev_action`
+   * @param query the `QUERY` node of `pg_rewrite.ev_action` or `pg_proc.prosqlbody`.
    * @return one `Boolean` per result column (in column order), where `true` means the column may
    *   be `null`
    */
-  fun extractColumnNullability(nodeTreeText: String): List<Boolean> {
-    val parsedEntries = parser.parseTargetList(nodeTreeText)
+  fun extractColumnNullability(query: PgNodeValue.Node): List<Boolean> {
+    val parsedEntries = parser.parseTargetList(query)
     if (parsedEntries.isEmpty()) return emptyList()
-    val groupRteExpressions = parser.parseRangeTableEntries(nodeTreeText).groupExpressions(parser)
+    val groupRteExpressions = parser.parseRangeTableEntries(query).groupExpressions()
     val entries = if (groupRteExpressions.isEmpty()) {
       parsedEntries
     } else {
@@ -77,7 +77,7 @@ internal class NodeTreeNullabilityAnalyzer(
         entry.copy(expression = substituteGroupRteVars(entry.expression, groupRteExpressions))
       }
     }
-    val groupingSortGroupRefs = if (hasGroupingSets) parser.parseGroupingSortGroupRefs(nodeTreeText) else emptySet()
+    val groupingSortGroupRefs = if (hasGroupingSets) parser.parseGroupingSortGroupRefs(query) else emptySet()
     val groupingKeyExpressions = if (hasGroupingSets) {
       groupingSetNullExtension.groupingKeyExpressions(entries, groupingSortGroupRefs)
     } else {
@@ -418,12 +418,12 @@ internal class NodeTreeNullabilityAnalyzer(
      * Outer-join nullability is not considered here; the `nullingRelations` check in the
      * [isNonNull] `Var` branch still applies and still wins.
      *
-     * @param nodeTreeText the raw text of the query block to inspect
+     * @param query the `QUERY` node of the query block to inspect.
      * @param isStrict returns `true` when the function or operator OID is strict
      */
-    internal fun qualProvenNonNullVars(nodeTreeText: String, isStrict: (Int) -> Boolean): Set<Pair<Int, Int>> {
+    internal fun qualProvenNonNullVars(query: PgNodeValue.Node, isStrict: (Int) -> Boolean): Set<Pair<Int, Int>> {
       val parser = PgNodeTreeParser()
-      val whereQuals = parser.parseWhereQuals(nodeTreeText) ?: return emptySet()
+      val whereQuals = parser.parseWhereQuals(query) ?: return emptySet()
       return buildSet {
         collectConjunctProvenVars(whereQuals, this, isStrict, MAX_EXPRESSION_DEPTH)
       }

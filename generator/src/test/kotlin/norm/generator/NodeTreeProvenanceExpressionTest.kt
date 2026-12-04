@@ -326,7 +326,8 @@ class NodeTreeProvenanceExpressionTest {
       val sql = "WITH c AS (SELECT $selectList FROM parent) SELECT 1 FROM c"
       val nodeTree = nodeTreeFor("CREATE TABLE parent (id INT)", sql)
       val parser = PgNodeTreeParser()
-      val resultNames = parser.resultProjection(parser.parseCteList(nodeTree).single().queryBlock)
+      val query = requireNotNull(parser.parseQuery(nodeTree))
+      val resultNames = parser.resultProjection(parser.parseCteList(query).single().queryBlock)
         .entries.map { it.resultName }
       val parsed = ParsedSql(sql)
       val body = checkNotNull(checkNotNull(parsed.tree).statements.firstOrNull()).commonTableExpressions.single().query
@@ -863,12 +864,15 @@ class NodeTreeProvenanceExpressionTest {
       // itself, only a designed one exercising the code path a bug would trigger. Synthetic
       // `pg_node_tree` fixtures are an established pattern for exactly this in this codebase already
       // (see PgNodeTreeParserTest).
-      val cteQueryBlock =
-        "{QUERY :targetList " +
-          "({TARGETENTRY :expr {CONST :constvalue 1} :resno 1 :resname requested " +
-          ":ressortgroupref 0 :resorigtbl 0 :resorigcol 0 :resjunk false} " +
-          "{TARGETENTRY :expr {CONST :constvalue 2} :resno 2 :resname mismatch_here " +
-          ":ressortgroupref 0 :resorigtbl 0 :resorigcol 0 :resjunk false})}"
+      val cteQueryBlock = requireNotNull(
+        PgNodeTreeParser().parseQuery(
+          "{QUERY :targetList " +
+            "({TARGETENTRY :expr {CONST :constvalue 1} :resno 1 :resname requested " +
+            ":ressortgroupref 0 :resorigtbl 0 :resorigcol 0 :resjunk false} " +
+            "{TARGETENTRY :expr {CONST :constvalue 2} :resno 2 :resname mismatch_here " +
+            ":ressortgroupref 0 :resorigtbl 0 :resorigcol 0 :resjunk false})}",
+        ),
+      )
       // The SQL text's own position 2 is aliased "totally_different" -- a real, correctly-formed
       // alias -- but the (hand-crafted) node tree says PostgreSQL's real resname there is
       // "mismatch_here" instead, simulating exactly what a text mis-parse would look like. Position
@@ -1118,7 +1122,9 @@ class NodeTreeProvenanceExpressionTest {
       """.trimIndent()
 
       val nodeTree = nodeTreeFor(ddl, substitutedForNodeTree)
-      val resolved = NodeTreeProvenanceResolver().resolveColumnProvenance(nodeTree).single()
+      val resolved = NodeTreeProvenanceResolver().resolveColumnProvenance(
+        requireNotNull(PgNodeTreeParser().parseQuery(nodeTree)),
+      ).single()
         ?: error("expected a resolvable provenance for this shape")
 
       val expression =
@@ -1134,7 +1140,9 @@ class NodeTreeProvenanceExpressionTest {
     columnIndex: Int = 0,
   ): String? {
     val nodeTree = nodeTreeFor(ddl, sql)
-    val resolved = NodeTreeProvenanceResolver().resolveColumnProvenance(nodeTree).getOrNull(columnIndex)
+    val resolved = NodeTreeProvenanceResolver()
+      .resolveColumnProvenance(requireNotNull(PgNodeTreeParser().parseQuery(nodeTree)))
+      .getOrNull(columnIndex)
       ?: return null
     return resolveNodeTreeProvenanceExpression(ParsedSql(sql), resolved.provenance, resolved.cteQueryBlock)
   }
