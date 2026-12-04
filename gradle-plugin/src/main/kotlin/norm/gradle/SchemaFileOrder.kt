@@ -49,29 +49,6 @@ internal fun resolveDeclaredPath(projectDirectory: File, path: String): File =
   projectDirectory.toPath().resolve(path).normalize().toFile()
 
 /**
- * Turns each of [declaredPaths] into a [SchemaSource], in declared order.
- *
- * A path naming a directory becomes a [SchemaSource.Directory] of the [sqlFiles] located directly inside it.
- * Every other path becomes a [SchemaSource.SingleFile], whether or not it exists.
- *
- * @param projectDirectory the directory relative paths are resolved against.
- * @param declaredPaths the paths as declared in [Database.schemas].
- * @param sqlFiles the SQL files found in the declared directories.
- */
-internal fun resolveSchemaSources(
-  projectDirectory: File,
-  declaredPaths: List<String>,
-  sqlFiles: Set<File>,
-): List<SchemaSource> = declaredPaths.map { path ->
-  val resolved = resolveDeclaredPath(projectDirectory, path)
-  if (resolved.isDirectory) {
-    SchemaSource.Directory(sqlFiles.filter { it.parentFile == resolved })
-  } else {
-    SchemaSource.SingleFile(resolved)
-  }
-}
-
-/**
  * Orders the SQL files declared across every `schemas` entry, globally, the way Flyway orders migrations
  * merged from multiple `locations`: every versioned migration is sorted into one global sequence by
  * version, and every repeatable migration is applied after all versioned migrations, regardless of which
