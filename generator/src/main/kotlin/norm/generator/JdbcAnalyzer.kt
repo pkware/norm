@@ -260,7 +260,8 @@ public class JdbcAnalyzer(private val connection: Connection) {
    *
    * A parameter's name is its entry in [namedParameters], else its inferred name, else `p<number>`. It is
    * non-nullable unless the inferred nullability says otherwise. A parameter written to a catalog column is nullable
-   * when the column is.
+   * when the column is. Every occurrence of a name is nullable when any of them is the operand of `IS NULL` or
+   * `IS NOT NULL`, with only casts between.
    *
    * @param pmd The parameter metadata from a prepared statement.
    * @param inferredParameters Map from 1-based parameter number to what the probe inferred about the parameter.
@@ -309,7 +310,18 @@ public class JdbcAnalyzer(private val connection: Connection) {
         ),
       )
     }
-    return parameters
+    val nullTestedNames = parameters.indices
+      .filter { inferredParameters[it + 1]?.isNullTested == true }
+      .mapNotNull { namedParameters[it + 1] }
+      .toSet()
+    if (nullTestedNames.isEmpty()) return parameters
+    return parameters.map { parameter ->
+      if (namedParameters[parameter.number] in nullTestedNames) {
+        parameter.copy(column = parameter.column.copy(notNull = false))
+      } else {
+        parameter
+      }
+    }
   }
 
   /**

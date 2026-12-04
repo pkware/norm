@@ -3,7 +3,9 @@ package norm.generator
 import assertk.assertThat
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
+import assertk.assertions.isFalse
 import assertk.assertions.isNull
+import assertk.assertions.isTrue
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 
@@ -53,6 +55,8 @@ class ParameterNullabilityClassifierTest {
   private val nonNullOpaque = nonNullOfColumn.copy(identity = null)
   private val nonNullElement = InferredParameter("a", ParameterNullability.NonNull)
   private val nullableInCondition = InferredParameter(null, ParameterNullability.Nullable)
+  private val nullTestedMismatch = nullableMismatch.copy(isNullTested = true)
+  private val nullTestedInCondition = nullableInCondition.copy(isNullTested = true)
 
   private fun parameter(id: Int, kind: Int = 0, type: Int = 23) =
     "{PARAM :paramkind $kind :paramid $id :paramtype $type :location -1}"
@@ -202,7 +206,7 @@ class ParameterNullabilityClassifierTest {
       val booleanTest = "{BOOLEANTEST :arg ${parameter(2)} :booltesttype 0}"
       val distinct = "{DISTINCTEXPR :args (${parameter(3)} ${parameter(4)})}"
 
-      assertThat(classify(update(nullTest))).isEqualTo(mapOf(1 to nullableMismatch))
+      assertThat(classify(update(nullTest))).isEqualTo(mapOf(1 to nullTestedMismatch))
       assertThat(classify(update(booleanTest))).isEqualTo(mapOf(2 to nullableMismatch))
       assertThat(classify(update(distinct))).isEqualTo(mapOf(3 to nullableMismatch, 4 to nullableMismatch))
     }
@@ -212,7 +216,7 @@ class ParameterNullabilityClassifierTest {
       val quals = "{BOOLEXPR :boolop or :args (${operation(parameter(1))} {NULLTEST :arg ${parameter(2)}})}"
 
       assertThat(classify(select(quals = quals)))
-        .isEqualTo(mapOf(1 to nonNull, 2 to nullableInCondition))
+        .isEqualTo(mapOf(1 to nonNull, 2 to nullTestedInCondition))
     }
 
     @Test
@@ -389,7 +393,7 @@ class ParameterNullabilityClassifierTest {
     fun `a nullable parameter of another type carries no column identity either`() {
       val nullTest = "{NULLTEST :arg ${parameter(1, type = 16)} :nulltesttype 0}"
 
-      assertThat(classify(update(nullTest))).isEqualTo(mapOf(1 to nullableMismatch))
+      assertThat(classify(update(nullTest))).isEqualTo(mapOf(1 to nullTestedMismatch))
     }
 
     @Test
@@ -826,7 +830,7 @@ class ParameterNullabilityClassifierTest {
       val coalesce = "{COALESCEEXPR :args (${parameter(1)} $constantNode)}"
       val query = select(targetList = "(${entry(coalesce)} ${entry(nullTest(2))})")
 
-      assertThat(classify(query)).isEqualTo(mapOf(1 to nullableInCondition, 2 to nullableInCondition))
+      assertThat(classify(query)).isEqualTo(mapOf(1 to nullableInCondition, 2 to nullTestedInCondition))
     }
 
     @Test
@@ -913,7 +917,7 @@ class ParameterNullabilityClassifierTest {
     fun `a free position under an unlisted node in an assignment accepts null without the column`() {
       val nullTest = "{NULLTEST :arg ${parameter(1)} :nulltesttype 0}"
 
-      assertThat(classify(update(unlisted.format(nullTest)))).isEqualTo(mapOf(1 to nullableInCondition))
+      assertThat(classify(update(unlisted.format(nullTest)))).isEqualTo(mapOf(1 to nullTestedInCondition))
     }
 
     @Test
@@ -977,6 +981,96 @@ class ParameterNullabilityClassifierTest {
       val unlisted = "{AGGREF :args (${parameter(1)})}"
 
       assertThat(classify(update(unlisted))).isEmpty()
+    }
+  }
+
+  @Nested
+  inner class NullTestOperands {
+    private fun nullTest(operand: String) = "{NULLTEST :arg $operand :nulltesttype 1}"
+
+    private fun isNullTested(quals: String, id: Int = 1): Boolean =
+      classify(select(quals = quals)).getValue(id).isNullTested
+
+    @Test
+    fun `a parameter that is the operand of a NULL test is null tested`() {
+      assertThat(isNullTested(nullTest(parameter(1)))).isTrue()
+    }
+
+    @Test
+    fun `a cast between the NULL test and the parameter keeps it null tested`() {
+      val casts = listOf(
+        "{RELABELTYPE :arg ${parameter(1)} :resulttype 25}",
+        "{COERCEVIAIO :arg ${parameter(1)} :resulttype 25}",
+        "{COLLATEEXPR :arg ${parameter(1)}}",
+        "{ARRAYCOERCEEXPR :arg ${parameter(1)}}",
+        call(parameter(1), format = 1),
+        call(parameter(1), format = 2),
+        "{COERCETODOMAIN :arg ${parameter(1)} :resulttype 701}",
+        "{RELABELTYPE :arg ${call("{COERCEVIAIO :arg ${parameter(1)}}", format = 2)} :resulttype 23}",
+      )
+
+      for (cast in casts) assertThat(isNullTested(nullTest(cast)), cast).isTrue()
+    }
+
+    @Test
+    fun `a NULL test over anything but casts does not make the parameter null tested`() {
+      val wrapped = listOf(
+        operation(parameter(1)),
+        call(parameter(1)),
+        "{ROWEXPR :args (${parameter(1)})}",
+        "{COALESCEEXPR :args (${parameter(1)} ${parameter(2)})}",
+        "{CASEEXPR :args ({CASEWHEN :expr $constantNode :result ${parameter(1)}})}",
+        "{CASEEXPR :args ({CASEWHEN :expr $constantNode :result $constantNode}) :defresult ${parameter(1)}}",
+        "{MINMAXEXPR :args (${parameter(1)})}",
+        "{ARRAYEXPR :elements (${parameter(1)})}",
+        "{SCALARARRAYOPEXPR :args (${parameter(1)})}",
+        "{BOOLEXPR :boolop not :args (${parameter(1)})}",
+        "{COERCETODOMAIN :arg {COALESCEEXPR :args (${parameter(1)} ${parameter(2)})} :resulttype 701}",
+        "{COERCETODOMAIN :arg ${parameter(1)} :resulttype $notNullDomain}",
+      )
+
+      for (expression in wrapped) assertThat(isNullTested(nullTest(expression)), expression).isFalse()
+    }
+
+    @Test
+    fun `a pattern escape function is not a cast`() {
+      val escape = "{FUNCEXPR :funcid $likeEscapeFunction :funcformat 0 :args (${parameter(1)} ${parameter(2)})}"
+
+      assertThat(isNullTested(nullTest(escape))).isFalse()
+    }
+
+    @Test
+    fun `a boolean test, DISTINCT operand, NULLIF argument and coalesce argument are not null tested`() {
+      val booleanTest = "{BOOLEANTEST :arg ${parameter(1)} :booltesttype 0}"
+      val distinct = "{DISTINCTEXPR :args (${parameter(1)} ${parameter(2)})}"
+      val nullIf = "{NULLIFEXPR :opfuncid 65 :args (${parameter(1)} ${parameter(2)})}"
+      val coalesce = "{COALESCEEXPR :args (${parameter(1)} ${parameter(2)})}"
+
+      assertThat(isNullTested(booleanTest)).isFalse()
+      assertThat(isNullTested(distinct)).isFalse()
+      assertThat(isNullTested(distinct, id = 2)).isFalse()
+      assertThat(isNullTested(nullIf, id = 2)).isFalse()
+      assertThat(isNullTested(coalesce)).isFalse()
+    }
+
+    @Test
+    fun `a parameter of a NOT NULL domain type is not null tested`() {
+      assertThat(isNullTested(nullTest(parameter(1, type = notNullDomain)))).isFalse()
+    }
+
+    @Test
+    fun `a parameter outside any NULL test is not null tested`() {
+      assertThat(classify(update(parameter(1))).getValue(1).isNullTested).isFalse()
+    }
+
+    @Test
+    fun `a parameter that is null tested at one occurrence stays null tested whatever the order`() {
+      val expected = InferredParameter(null, ParameterNullability.NonNull, isNullTested = true)
+      val nullTestFirst = "{BOOLEXPR :boolop and :args (${nullTest(parameter(1))} ${operation(parameter(1))})}"
+      val nullTestLast = "{BOOLEXPR :boolop and :args (${operation(parameter(1))} ${nullTest(parameter(1))})}"
+
+      assertThat(classify(select(quals = nullTestFirst)).getValue(1)).isEqualTo(expected)
+      assertThat(classify(select(quals = nullTestLast)).getValue(1)).isEqualTo(expected)
     }
   }
 }

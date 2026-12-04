@@ -1488,6 +1488,145 @@ class JdbcAnalyzerTest {
   }
 
   @Nested
+  inner class NullTestedNamedParameters {
+
+    @BeforeEach
+    fun createTable() {
+      connection.createStatement().use {
+        it.execute("CREATE TABLE null_test_target (id SERIAL PRIMARY KEY, token TEXT NOT NULL, quantity INT NOT NULL)")
+      }
+    }
+
+    @AfterEach
+    fun dropTable() {
+      connection.createStatement().use { it.execute("DROP TABLE IF EXISTS null_test_target") }
+    }
+
+    private fun analyze(sql: String, vararg names: String): List<Parameter> {
+      val parsed = ParsedQuery(
+        "nullTested",
+        Command.EXEC_ROWS,
+        sql,
+        emptyList(),
+        names.withIndex().associate { (index, name) -> index + 1 to name },
+      )
+      return analyzer.analyzeQuery(parsed, analyzer.buildCatalog()).params
+    }
+
+    private fun notNull(parameters: List<Parameter>) = parameters.map { it.column.notNull }
+
+    @Test
+    fun `a NULL test after the assignment makes every occurrence nullable`() {
+      val parameters = analyze(
+        "INSERT INTO null_test_target (token, quantity) SELECT ?, ? WHERE CAST(? AS text) IS NOT NULL",
+        "token",
+        "quantity",
+        "token",
+      )
+
+      assertThat(notNull(parameters)).containsExactly(false, true, false)
+    }
+
+    @Test
+    fun `a NULL test before the assignment makes every occurrence nullable`() {
+      val parameters = analyze(
+        "WITH gate AS (SELECT 1 WHERE CAST(? AS text) IS NOT NULL) " +
+          "INSERT INTO null_test_target (token, quantity) SELECT ?, ? FROM gate",
+        "token",
+        "token",
+        "quantity",
+      )
+
+      assertThat(notNull(parameters)).containsExactly(false, false, true)
+    }
+
+    @Test
+    fun `a NULL test beside a comparison makes the comparison nullable`() {
+      val parameters = analyze(
+        "SELECT * FROM null_test_target WHERE CAST(? AS int) IS NULL OR quantity = ?",
+        "quantity",
+        "quantity",
+      )
+
+      assertThat(notNull(parameters)).containsExactly(false, false)
+    }
+
+    @Test
+    fun `a NULL test under nested casts makes the comparison nullable`() {
+      val parameters = analyze(
+        "SELECT * FROM null_test_target WHERE quantity = ? AND (?::text)::int IS NOT NULL",
+        "quantity",
+        "quantity",
+      )
+
+      assertThat(notNull(parameters)).containsExactly(false, false)
+    }
+
+    @Test
+    fun `a CAST to text under IS NOT NULL makes the comparison nullable`() {
+      val parameters = analyze(
+        "SELECT * FROM null_test_target WHERE token = ? AND CAST(? AS text) IS NOT NULL",
+        "token",
+        "token",
+      )
+
+      assertThat(notNull(parameters)).containsExactly(false, false)
+    }
+
+    @Test
+    fun `occurrences with different names are not merged`() {
+      val parameters = analyze(
+        "SELECT * FROM null_test_target WHERE CAST(? AS int) IS NULL OR quantity = ?",
+        "first",
+        "second",
+      )
+
+      assertThat(notNull(parameters)).containsExactly(false, true)
+    }
+
+    @Test
+    fun `positional parameters are not merged`() {
+      val parameters = analyze("SELECT * FROM null_test_target WHERE CAST(? AS int) IS NULL OR quantity = ?")
+
+      assertThat(notNull(parameters)).containsExactly(false, true)
+    }
+
+    @Test
+    fun `a NULL test over a function does not make the other occurrences nullable`() {
+      val parameters = analyze(
+        "SELECT * FROM null_test_target WHERE lower(CAST(? AS text)) IS NULL OR token = ?",
+        "token",
+        "token",
+      )
+
+      assertThat(notNull(parameters)).containsExactly(false, true)
+    }
+
+    @Test
+    fun `a boolean test does not make the other occurrences nullable`() {
+      val parameters = analyze(
+        "SELECT * FROM null_test_target WHERE (CAST(? AS boolean) IS TRUE) OR quantity = ?",
+        "quantity",
+        "quantity",
+      )
+
+      assertThat(notNull(parameters)).containsExactly(false, true)
+    }
+
+    @Test
+    fun `a NULL test over an uncast parameter fails analysis`() {
+      assertFailure {
+        analyze(
+          "INSERT INTO null_test_target (token, quantity) SELECT ?, ? WHERE ? IS NOT NULL",
+          "token",
+          "quantity",
+          "token",
+        )
+      }.messageContains("could not determine data type of parameter")
+    }
+  }
+
+  @Nested
   inner class CatalogLoaderIdentifiers {
 
     private fun execute(vararg statements: String) {

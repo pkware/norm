@@ -37,11 +37,14 @@ internal data class ColumnReference(val schema: String, val table: String, val c
  * @property identity the column whose type, overrides and comment the parameter takes, `null` when it takes none.
  *   It is the assignment target for the column's own value. For an operand, it is the compared column when the
  *   operand has the type the operator receives for it.
+ * @property isNullTested whether the parameter is the operand of `IS NULL` or `IS NOT NULL`, with only casts between
+ *   the test and the parameter. Always `false` for a parameter whose own type is a `NOT NULL` domain.
  */
 internal data class InferredParameter(
   val name: String?,
   val nullability: ParameterNullability?,
   val identity: ColumnReference? = null,
+  val isNullTested: Boolean = false,
 )
 
 /**
@@ -116,6 +119,8 @@ internal class ParameterNullabilityClassifier(private val catalog: ParameterCata
    *   destroys and a choice between values keeps.
    * @property source the column that a parameter operand is compared with, kept as long as the node is that operand
    *   or a coercion or choice between values around the parameter.
+   * @property nullTested whether a `NULL` test reaches the node through coercions and casts only. Any other node
+   *   clears it.
    */
   private data class Context(
     val kind: Kind,
@@ -123,14 +128,18 @@ internal class ParameterNullabilityClassifier(private val catalog: ParameterCata
     val direct: Boolean = false,
     val ownValue: Boolean = false,
     val source: Compared? = null,
+    val nullTested: Boolean = false,
   ) {
-    fun mode(newKind: Kind) = if (kind == Kind.UNKNOWN) this else copy(kind = newKind, direct = false)
+    fun mode(newKind: Kind) =
+      if (kind == Kind.UNKNOWN) this else copy(kind = newKind, direct = false, nullTested = false)
 
-    fun free() = copy(kind = Kind.FREE, direct = false)
+    fun free() = copy(kind = Kind.FREE, direct = false, nullTested = false)
 
-    fun opaque() = copy(direct = false, ownValue = false, source = null)
+    fun opaque() = copy(direct = false, ownValue = false, source = null, nullTested = false)
 
-    fun choice() = copy(direct = false)
+    fun choice() = copy(direct = false, nullTested = false)
+
+    fun nullTest() = free().opaque().copy(nullTested = true)
 
     fun element() = if (kind == Kind.UNKNOWN) {
       this
@@ -141,6 +150,7 @@ internal class ParameterNullabilityClassifier(private val catalog: ParameterCata
         direct = true,
         ownValue = false,
         source = null,
+        nullTested = false,
       )
     }
 
@@ -238,7 +248,9 @@ internal class ParameterNullabilityClassifier(private val catalog: ParameterCata
           fields.walkNode("arg", if (isNotNull) context.mode(Kind.CONDITION) else context)
         }
 
-        "NULLTEST", "BOOLEANTEST" -> fields.walkNode("arg", context.free().opaque())
+        "NULLTEST" -> fields.walkNode("arg", context.nullTest())
+
+        "BOOLEANTEST" -> fields.walkNode("arg", context.free().opaque())
 
         "DISTINCTEXPR" -> fields.walkNodes("args", context.free().opaque())
 
@@ -358,7 +370,7 @@ internal class ParameterNullabilityClassifier(private val catalog: ParameterCata
       if (node.isCast()) return fields.walkNodes("args", context)
       val passesFirstArgument = node.int("funcid")?.let(catalog::function)?.isPatternEscape == true
       for ((index, argument) in fields.nodes("args").withIndex()) {
-        walk(argument, if (passesFirstArgument && index == 0) context else context.opaque())
+        walk(argument, if (passesFirstArgument && index == 0) context.copy(nullTested = false) else context.opaque())
       }
     }
 
@@ -472,6 +484,7 @@ internal class ParameterNullabilityClassifier(private val catalog: ParameterCata
         parameterType != null &&
         catalog.typeChain(target.typeOid).any { it.oid == parameterType }
       val hasComparedType = compared != null && parameterType != null && parameterType == compared.receivedType
+      val nullTested = context.nullTested && nullability == ParameterNullability.Nullable
       val identity = when {
         hasComparedType -> compared.column
         hasColumnType -> target.reference
@@ -480,8 +493,11 @@ internal class ParameterNullabilityClassifier(private val catalog: ParameterCata
       val name = compared?.name ?: target?.column
       if (name == null && nullability == null) return
       val existing = classified[id]
+      val isNullTested = nullTested || existing?.isNullTested == true
       if (existing == null || nullability.restrictiveness() > existing.nullability.restrictiveness()) {
-        classified[id] = InferredParameter(name, nullability, identity)
+        classified[id] = InferredParameter(name, nullability, identity, isNullTested)
+      } else if (isNullTested) {
+        classified[id] = existing.copy(isNullTested = true)
       }
     }
   }

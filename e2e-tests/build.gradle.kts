@@ -23,10 +23,12 @@ sourceSets {
       // avoid name conflicts between the generated PostgresQueries / Queries classes.
       // all_types uses package `example`; type_mappings uses `example.typemappings`;
       // crud_generation uses `example.crud`; test_queries uses `example.testqueries` for both its main
-      // output (`example`) and its test source set output (`example-test`).
+      // output (`example`) and its test source set output (`example-test`). null_test_parameters uses
+      // `example.nulltestparameters`.
       srcDir(layout.settingsDirectory.dir("test-scenarios/all_types/example"))
       srcDir(layout.settingsDirectory.dir("test-scenarios/type_mappings/example"))
       srcDir(layout.settingsDirectory.dir("test-scenarios/crud_generation/example"))
+      srcDir(layout.settingsDirectory.dir("test-scenarios/null_test_parameters/example"))
       srcDir(layout.settingsDirectory.dir("test-scenarios/test_queries/example"))
       srcDir(layout.settingsDirectory.dir("test-scenarios/test_queries/example-test"))
       // User-provided adapter source files (CustomMoodAdapter, JsonDataAdapter, etc.)
