@@ -82,7 +82,7 @@ public class NormPlugin : Plugin<Project> {
    */
   public companion object {
     /**
-     * Directory in which Norm code is generated.
+     * Parent of the per-database directories, relative to the build directory, in which Norm generates main code.
      */
     public const val NORM_GENERATED_CODE: String = "generated/norm"
     internal const val NORM_GROUP: String = "norm"
