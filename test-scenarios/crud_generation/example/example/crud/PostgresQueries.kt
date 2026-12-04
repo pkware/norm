@@ -1,7 +1,6 @@
 package example.crud
 
 import java.math.BigDecimal
-import java.sql.PreparedStatement
 import java.sql.ResultSet
 import java.sql.SQLException
 import java.sql.Types
@@ -23,7 +22,6 @@ import kotlin.jvm.Throws
 import norm.ColumnAdapter
 import norm.ColumnValue
 import norm.Many
-import norm.ManyProcessor
 import norm.NormDriver
 import norm.Query
 import norm.RollbackException
@@ -54,20 +52,28 @@ public class PostgresQueries(
   )
   override fun <R> transactionWithResult(readOnly: Boolean, body: TransactionScope.() -> R): R = connectionProvider.transactionWithResult(readOnly, body)
 
-  private fun <T : Any, Return> findAllAuthor(mapper: (id: Int, name: String) -> T, processor: ManyProcessor<T, Return>): Return {
-    val sql = "SELECT id, name FROM author ORDER BY name"
-    val rowReader: ResultSet.() -> T = {
-      mapper(
-        getInt(1),
-        getString(2),
-      )
-    }
-    return processor.invoke(sql, rowReader, null)
+  private fun <T : Any> findAllAuthor(resultSet: ResultSet, mapper: (id: Int, name: String) -> T): T = resultSet.run {
+    mapper(
+      getInt(1),
+      getString(2),
+    )
   }
 
-  override fun <T : Any> findAllAuthor(mapper: (id: Int, name: String) -> T): Many<T> = findAllAuthor(mapper, driver::queryMany)
+  override fun <T : Any> findAllAuthor(mapper: (id: Int, name: String) -> T): Many<T> {
+    val sql = "SELECT id, name FROM author ORDER BY name"
+    val rowReader: ResultSet.() -> T = {
+      findAllAuthor(this, mapper)
+    }
+    return driver.queryMany(sql, rowReader)
+  }
 
-  override fun <T : Any> findAllAuthorDynamically(mapper: (id: Int, name: String) -> T): Query<T> = findAllAuthor(mapper) { sql, rowReader, _ -> driver.dynamic(sql, rowReader) }
+  override fun <T : Any> findAllAuthorDynamically(mapper: (id: Int, name: String) -> T): Query<T> {
+    val sql = "SELECT id, name FROM author ORDER BY name"
+    val rowReader: ResultSet.() -> T = {
+      findAllAuthor(this, mapper)
+    }
+    return driver.dynamic(sql, rowReader)
+  }
 
   @Throws(SQLException::class)
   override fun <T : Any> getAuthorByName(name: String, mapper: (
@@ -90,12 +96,11 @@ public class PostgresQueries(
     }
   }
 
-  private fun <T : Any, Return> findDocumentByKeyInRange(
+  override fun <T : Any> findDocumentByKeyInRange(
     id: Int,
     id2: Int,
     mapper: (id: Int, title: String) -> T,
-    processor: ManyProcessor<T, Return>,
-  ): Return {
+  ): Many<T> {
     val sql = "SELECT id, title FROM document WHERE metadata ?? 'key' AND id >= ? AND id < ?"
     val rowReader: ResultSet.() -> T = {
       mapper(
@@ -103,43 +108,28 @@ public class PostgresQueries(
         getString(2),
       )
     }
-    val queryBinder: (PreparedStatement.() -> Unit)? = {
+    return driver.queryMany(sql, rowReader) {
       setInt(1, id)
       setInt(2, id2)
     }
-    return processor.invoke(sql, rowReader, queryBinder)
-  }
-
-  override fun <T : Any> findDocumentByKeyInRange(
-    id: Int,
-    id2: Int,
-    mapper: (id: Int, title: String) -> T,
-  ): Many<T> = findDocumentByKeyInRange(id, id2, mapper, driver::queryMany)
-
-  private fun <T : Any, Return> findDocumentByKeyAndTitle(
-    key: String,
-    title: String,
-    mapper: (id: Int) -> T,
-    processor: ManyProcessor<T, Return>,
-  ): Return {
-    val sql = "SELECT id FROM document WHERE metadata ?? ? AND title = ?"
-    val rowReader: ResultSet.() -> T = {
-      mapper(
-        getInt(1),
-      )
-    }
-    val queryBinder: (PreparedStatement.() -> Unit)? = {
-      setString(1, key)
-      setString(2, title)
-    }
-    return processor.invoke(sql, rowReader, queryBinder)
   }
 
   override fun <T : Any> findDocumentByKeyAndTitle(
     key: String,
     title: String,
     mapper: (id: Int) -> T,
-  ): Many<T> = findDocumentByKeyAndTitle(key, title, mapper, driver::queryMany)
+  ): Many<T> {
+    val sql = "SELECT id FROM document WHERE metadata ?? ? AND title = ?"
+    val rowReader: ResultSet.() -> T = {
+      mapper(
+        getInt(1),
+      )
+    }
+    return driver.queryMany(sql, rowReader) {
+      setString(1, key)
+      setString(2, title)
+    }
+  }
 
   @Throws(SQLException::class)
   override fun <T : Any> insertAuditLog(
@@ -191,20 +181,28 @@ public class PostgresQueries(
     }
   }
 
-  private fun <T : Any, Return> findAllAuditLog(mapper: (message: String, logged_at: Instant) -> T, processor: ManyProcessor<T, Return>): Return {
-    val sql = "SELECT * FROM audit_log"
-    val rowReader: ResultSet.() -> T = {
-      mapper(
-        getString(1),
-        getObject(2, OffsetDateTime::class.java).toInstant(),
-      )
-    }
-    return processor.invoke(sql, rowReader, null)
+  private fun <T : Any> findAllAuditLog(resultSet: ResultSet, mapper: (message: String, logged_at: Instant) -> T): T = resultSet.run {
+    mapper(
+      getString(1),
+      getObject(2, OffsetDateTime::class.java).toInstant(),
+    )
   }
 
-  override fun <T : Any> findAllAuditLog(mapper: (message: String, logged_at: Instant) -> T): Many<T> = findAllAuditLog(mapper, driver::queryMany)
+  override fun <T : Any> findAllAuditLog(mapper: (message: String, logged_at: Instant) -> T): Many<T> {
+    val sql = "SELECT * FROM audit_log"
+    val rowReader: ResultSet.() -> T = {
+      findAllAuditLog(this, mapper)
+    }
+    return driver.queryMany(sql, rowReader)
+  }
 
-  override fun <T : Any> findAllAuditLogDynamically(mapper: (message: String, logged_at: Instant) -> T): Query<T> = findAllAuditLog(mapper) { sql, rowReader, _ -> driver.dynamic(sql, rowReader) }
+  override fun <T : Any> findAllAuditLogDynamically(mapper: (message: String, logged_at: Instant) -> T): Query<T> {
+    val sql = "SELECT * FROM audit_log"
+    val rowReader: ResultSet.() -> T = {
+      findAllAuditLog(this, mapper)
+    }
+    return driver.dynamic(sql, rowReader)
+  }
 
   @Throws(SQLException::class)
   override fun <T : Any> countAuditLog(mapper: (count: Long) -> T): T {
@@ -279,16 +277,12 @@ public class PostgresQueries(
     }
   }
 
-  private fun <T : Any, Return> findAuthorById(
+  override fun <T : Any> findAuthorById(id: Int, mapper: (
     id: Int,
-    mapper: (
-      id: Int,
-      name: String,
-      bio: String?,
-      created_at: Instant,
-    ) -> T,
-    processor: ManyProcessor<T, Return>,
-  ): Return {
+    name: String,
+    bio: String?,
+    created_at: Instant,
+  ) -> T): Many<T> {
     val sql = "SELECT * FROM author WHERE id = ?"
     val rowReader: ResultSet.() -> T = {
       mapper(
@@ -298,18 +292,10 @@ public class PostgresQueries(
         getObject(4, OffsetDateTime::class.java).toInstant(),
       )
     }
-    val queryBinder: (PreparedStatement.() -> Unit)? = {
+    return driver.queryMany(sql, rowReader) {
       setInt(1, id)
     }
-    return processor.invoke(sql, rowReader, queryBinder)
   }
-
-  override fun <T : Any> findAuthorById(id: Int, mapper: (
-    id: Int,
-    name: String,
-    bio: String?,
-    created_at: Instant,
-  ) -> T): Many<T> = findAuthorById(id, mapper, driver::queryMany)
 
   @Throws(SQLException::class)
   override fun <T : Any> existsAuthorById(id: Int, mapper: (exists: Boolean) -> T): T {
@@ -400,15 +386,11 @@ public class PostgresQueries(
     }
   }
 
-  private fun <T : Any, Return> findDocumentById(
+  override fun <T : Any> findDocumentById(id: Int, mapper: (
     id: Int,
-    mapper: (
-      id: Int,
-      title: String,
-      metadata: String?,
-    ) -> T,
-    processor: ManyProcessor<T, Return>,
-  ): Return {
+    title: String,
+    metadata: String?,
+  ) -> T): Many<T> {
     val sql = "SELECT * FROM document WHERE id = ?"
     val rowReader: ResultSet.() -> T = {
       mapper(
@@ -417,17 +399,10 @@ public class PostgresQueries(
         getString(3),
       )
     }
-    val queryBinder: (PreparedStatement.() -> Unit)? = {
+    return driver.queryMany(sql, rowReader) {
       setInt(1, id)
     }
-    return processor.invoke(sql, rowReader, queryBinder)
   }
-
-  override fun <T : Any> findDocumentById(id: Int, mapper: (
-    id: Int,
-    title: String,
-    metadata: String?,
-  ) -> T): Many<T> = findDocumentById(id, mapper, driver::queryMany)
 
   @Throws(SQLException::class)
   override fun <T : Any> existsDocumentById(id: Int, mapper: (exists: Boolean) -> T): T {
@@ -462,33 +437,41 @@ public class PostgresQueries(
     }
   }
 
-  private fun <T : Any, Return> findAllDocument(mapper: (
+  private fun <T : Any> findAllDocument(resultSet: ResultSet, mapper: (
     id: Int,
     title: String,
     metadata: String?,
-  ) -> T, processor: ManyProcessor<T, Return>): Return {
-    val sql = "SELECT * FROM document"
-    val rowReader: ResultSet.() -> T = {
-      mapper(
-        getInt(1),
-        getString(2),
-        getString(3),
-      )
-    }
-    return processor.invoke(sql, rowReader, null)
+  ) -> T): T = resultSet.run {
+    mapper(
+      getInt(1),
+      getString(2),
+      getString(3),
+    )
   }
 
   override fun <T : Any> findAllDocument(mapper: (
     id: Int,
     title: String,
     metadata: String?,
-  ) -> T): Many<T> = findAllDocument(mapper, driver::queryMany)
+  ) -> T): Many<T> {
+    val sql = "SELECT * FROM document"
+    val rowReader: ResultSet.() -> T = {
+      findAllDocument(this, mapper)
+    }
+    return driver.queryMany(sql, rowReader)
+  }
 
   override fun <T : Any> findAllDocumentDynamically(mapper: (
     id: Int,
     title: String,
     metadata: String?,
-  ) -> T): Query<T> = findAllDocument(mapper) { sql, rowReader, _ -> driver.dynamic(sql, rowReader) }
+  ) -> T): Query<T> {
+    val sql = "SELECT * FROM document"
+    val rowReader: ResultSet.() -> T = {
+      findAllDocument(this, mapper)
+    }
+    return driver.dynamic(sql, rowReader)
+  }
 
   @Throws(SQLException::class)
   override fun <T : Any> countDocument(mapper: (count: Long) -> T): T {
@@ -546,15 +529,11 @@ public class PostgresQueries(
     }
   }
 
-  private fun <T : Any, Return> findOidGroupById(
+  override fun <T : Any> findOidGroupById(id: Int, mapper: (
     id: Int,
-    mapper: (
-      id: Int,
-      required_oids: OidSet,
-      optional_oids: OidSet?,
-    ) -> T,
-    processor: ManyProcessor<T, Return>,
-  ): Return {
+    required_oids: OidSet,
+    optional_oids: OidSet?,
+  ) -> T): Many<T> {
     val sql = "SELECT * FROM oid_group WHERE id = ?"
     val rowReader: ResultSet.() -> T = {
       mapper(
@@ -563,17 +542,10 @@ public class PostgresQueries(
         getArray(3)?.mapElements { getLong(2).takeUnless { wasNull() } }?.let { oidSetAdapter.decode(it) },
       )
     }
-    val queryBinder: (PreparedStatement.() -> Unit)? = {
+    return driver.queryMany(sql, rowReader) {
       setInt(1, id)
     }
-    return processor.invoke(sql, rowReader, queryBinder)
   }
-
-  override fun <T : Any> findOidGroupById(id: Int, mapper: (
-    id: Int,
-    required_oids: OidSet,
-    optional_oids: OidSet?,
-  ) -> T): Many<T> = findOidGroupById(id, mapper, driver::queryMany)
 
   @Throws(SQLException::class)
   override fun <T : Any> existsOidGroupById(id: Int, mapper: (exists: Boolean) -> T): T {
@@ -608,33 +580,41 @@ public class PostgresQueries(
     }
   }
 
-  private fun <T : Any, Return> findAllOidGroup(mapper: (
+  private fun <T : Any> findAllOidGroup(resultSet: ResultSet, mapper: (
     id: Int,
     required_oids: OidSet,
     optional_oids: OidSet?,
-  ) -> T, processor: ManyProcessor<T, Return>): Return {
-    val sql = "SELECT * FROM oid_group"
-    val rowReader: ResultSet.() -> T = {
-      mapper(
-        getInt(1),
-        oidSetAdapter.decode(getArray(2).mapElements { getLong(2).takeUnless { wasNull() } }),
-        getArray(3)?.mapElements { getLong(2).takeUnless { wasNull() } }?.let { oidSetAdapter.decode(it) },
-      )
-    }
-    return processor.invoke(sql, rowReader, null)
+  ) -> T): T = resultSet.run {
+    mapper(
+      getInt(1),
+      oidSetAdapter.decode(getArray(2).mapElements { getLong(2).takeUnless { wasNull() } }),
+      getArray(3)?.mapElements { getLong(2).takeUnless { wasNull() } }?.let { oidSetAdapter.decode(it) },
+    )
   }
 
   override fun <T : Any> findAllOidGroup(mapper: (
     id: Int,
     required_oids: OidSet,
     optional_oids: OidSet?,
-  ) -> T): Many<T> = findAllOidGroup(mapper, driver::queryMany)
+  ) -> T): Many<T> {
+    val sql = "SELECT * FROM oid_group"
+    val rowReader: ResultSet.() -> T = {
+      findAllOidGroup(this, mapper)
+    }
+    return driver.queryMany(sql, rowReader)
+  }
 
   override fun <T : Any> findAllOidGroupDynamically(mapper: (
     id: Int,
     required_oids: OidSet,
     optional_oids: OidSet?,
-  ) -> T): Query<T> = findAllOidGroup(mapper) { sql, rowReader, _ -> driver.dynamic(sql, rowReader) }
+  ) -> T): Query<T> {
+    val sql = "SELECT * FROM oid_group"
+    val rowReader: ResultSet.() -> T = {
+      findAllOidGroup(this, mapper)
+    }
+    return driver.dynamic(sql, rowReader)
+  }
 
   @Throws(SQLException::class)
   override fun <T : Any> countOidGroup(mapper: (count: Long) -> T): T {
@@ -688,33 +668,6 @@ public class PostgresQueries(
     }
   }
 
-  private fun <T : Any, Return> findOrderItemByOrderIdAndItemId(
-    order_id: Int,
-    item_id: Int,
-    mapper: (
-      order_id: Int,
-      item_id: Int,
-      quantity: Int,
-      price: BigDecimal,
-    ) -> T,
-    processor: ManyProcessor<T, Return>,
-  ): Return {
-    val sql = "SELECT * FROM order_item WHERE order_id = ? AND item_id = ?"
-    val rowReader: ResultSet.() -> T = {
-      mapper(
-        getInt(1),
-        getInt(2),
-        getInt(3),
-        getBigDecimal(4),
-      )
-    }
-    val queryBinder: (PreparedStatement.() -> Unit)? = {
-      setInt(1, order_id)
-      setInt(2, item_id)
-    }
-    return processor.invoke(sql, rowReader, queryBinder)
-  }
-
   override fun <T : Any> findOrderItemByOrderIdAndItemId(
     order_id: Int,
     item_id: Int,
@@ -724,7 +677,21 @@ public class PostgresQueries(
       quantity: Int,
       price: BigDecimal,
     ) -> T,
-  ): Many<T> = findOrderItemByOrderIdAndItemId(order_id, item_id, mapper, driver::queryMany)
+  ): Many<T> {
+    val sql = "SELECT * FROM order_item WHERE order_id = ? AND item_id = ?"
+    val rowReader: ResultSet.() -> T = {
+      mapper(
+        getInt(1),
+        getInt(2),
+        getInt(3),
+        getBigDecimal(4),
+      )
+    }
+    return driver.queryMany(sql, rowReader) {
+      setInt(1, order_id)
+      setInt(2, item_id)
+    }
+  }
 
   @Throws(SQLException::class)
   override fun <T : Any> existsOrderItemByOrderIdAndItemId(
@@ -767,22 +734,18 @@ public class PostgresQueries(
     }
   }
 
-  private fun <T : Any, Return> findAllOrderItem(mapper: (
+  private fun <T : Any> findAllOrderItem(resultSet: ResultSet, mapper: (
     order_id: Int,
     item_id: Int,
     quantity: Int,
     price: BigDecimal,
-  ) -> T, processor: ManyProcessor<T, Return>): Return {
-    val sql = "SELECT * FROM order_item"
-    val rowReader: ResultSet.() -> T = {
-      mapper(
-        getInt(1),
-        getInt(2),
-        getInt(3),
-        getBigDecimal(4),
-      )
-    }
-    return processor.invoke(sql, rowReader, null)
+  ) -> T): T = resultSet.run {
+    mapper(
+      getInt(1),
+      getInt(2),
+      getInt(3),
+      getBigDecimal(4),
+    )
   }
 
   override fun <T : Any> findAllOrderItem(mapper: (
@@ -790,14 +753,26 @@ public class PostgresQueries(
     item_id: Int,
     quantity: Int,
     price: BigDecimal,
-  ) -> T): Many<T> = findAllOrderItem(mapper, driver::queryMany)
+  ) -> T): Many<T> {
+    val sql = "SELECT * FROM order_item"
+    val rowReader: ResultSet.() -> T = {
+      findAllOrderItem(this, mapper)
+    }
+    return driver.queryMany(sql, rowReader)
+  }
 
   override fun <T : Any> findAllOrderItemDynamically(mapper: (
     order_id: Int,
     item_id: Int,
     quantity: Int,
     price: BigDecimal,
-  ) -> T): Query<T> = findAllOrderItem(mapper) { sql, rowReader, _ -> driver.dynamic(sql, rowReader) }
+  ) -> T): Query<T> {
+    val sql = "SELECT * FROM order_item"
+    val rowReader: ResultSet.() -> T = {
+      findAllOrderItem(this, mapper)
+    }
+    return driver.dynamic(sql, rowReader)
+  }
 
   @Throws(SQLException::class)
   override fun <T : Any> countOrderItem(mapper: (count: Long) -> T): T {
@@ -887,15 +862,11 @@ public class PostgresQueries(
     }
   }
 
-  private fun <T : Any, Return> findPreferenceById(
+  override fun <T : Any> findPreferenceById(id: Int, mapper: (
     id: Int,
-    mapper: (
-      id: Int,
-      theme: String,
-      note: String?,
-    ) -> T,
-    processor: ManyProcessor<T, Return>,
-  ): Return {
+    theme: String,
+    note: String?,
+  ) -> T): Many<T> {
     val sql = "SELECT * FROM preference WHERE id = ?"
     val rowReader: ResultSet.() -> T = {
       mapper(
@@ -904,17 +875,10 @@ public class PostgresQueries(
         getString(3),
       )
     }
-    val queryBinder: (PreparedStatement.() -> Unit)? = {
+    return driver.queryMany(sql, rowReader) {
       setInt(1, id)
     }
-    return processor.invoke(sql, rowReader, queryBinder)
   }
-
-  override fun <T : Any> findPreferenceById(id: Int, mapper: (
-    id: Int,
-    theme: String,
-    note: String?,
-  ) -> T): Many<T> = findPreferenceById(id, mapper, driver::queryMany)
 
   @Throws(SQLException::class)
   override fun <T : Any> existsPreferenceById(id: Int, mapper: (exists: Boolean) -> T): T {
@@ -949,33 +913,41 @@ public class PostgresQueries(
     }
   }
 
-  private fun <T : Any, Return> findAllPreference(mapper: (
+  private fun <T : Any> findAllPreference(resultSet: ResultSet, mapper: (
     id: Int,
     theme: String,
     note: String?,
-  ) -> T, processor: ManyProcessor<T, Return>): Return {
-    val sql = "SELECT * FROM preference"
-    val rowReader: ResultSet.() -> T = {
-      mapper(
-        getInt(1),
-        getString(2),
-        getString(3),
-      )
-    }
-    return processor.invoke(sql, rowReader, null)
+  ) -> T): T = resultSet.run {
+    mapper(
+      getInt(1),
+      getString(2),
+      getString(3),
+    )
   }
 
   override fun <T : Any> findAllPreference(mapper: (
     id: Int,
     theme: String,
     note: String?,
-  ) -> T): Many<T> = findAllPreference(mapper, driver::queryMany)
+  ) -> T): Many<T> {
+    val sql = "SELECT * FROM preference"
+    val rowReader: ResultSet.() -> T = {
+      findAllPreference(this, mapper)
+    }
+    return driver.queryMany(sql, rowReader)
+  }
 
   override fun <T : Any> findAllPreferenceDynamically(mapper: (
     id: Int,
     theme: String,
     note: String?,
-  ) -> T): Query<T> = findAllPreference(mapper) { sql, rowReader, _ -> driver.dynamic(sql, rowReader) }
+  ) -> T): Query<T> {
+    val sql = "SELECT * FROM preference"
+    val rowReader: ResultSet.() -> T = {
+      findAllPreference(this, mapper)
+    }
+    return driver.dynamic(sql, rowReader)
+  }
 
   @Throws(SQLException::class)
   override fun <T : Any> countPreference(mapper: (count: Long) -> T): T {
@@ -1039,17 +1011,13 @@ public class PostgresQueries(
     }
   }
 
-  private fun <T : Any, Return> findProductById(
+  override fun <T : Any> findProductById(id: Int, mapper: (
     id: Int,
-    mapper: (
-      id: Int,
-      name: String,
-      price: BigDecimal,
-      tax: BigDecimal,
-      total: BigDecimal?,
-    ) -> T,
-    processor: ManyProcessor<T, Return>,
-  ): Return {
+    name: String,
+    price: BigDecimal,
+    tax: BigDecimal,
+    total: BigDecimal?,
+  ) -> T): Many<T> {
     val sql = "SELECT * FROM product WHERE id = ?"
     val rowReader: ResultSet.() -> T = {
       mapper(
@@ -1060,19 +1028,10 @@ public class PostgresQueries(
         getBigDecimal(5),
       )
     }
-    val queryBinder: (PreparedStatement.() -> Unit)? = {
+    return driver.queryMany(sql, rowReader) {
       setInt(1, id)
     }
-    return processor.invoke(sql, rowReader, queryBinder)
   }
-
-  override fun <T : Any> findProductById(id: Int, mapper: (
-    id: Int,
-    name: String,
-    price: BigDecimal,
-    tax: BigDecimal,
-    total: BigDecimal?,
-  ) -> T): Many<T> = findProductById(id, mapper, driver::queryMany)
 
   @Throws(SQLException::class)
   override fun <T : Any> existsProductById(id: Int, mapper: (exists: Boolean) -> T): T {
@@ -1107,24 +1066,20 @@ public class PostgresQueries(
     }
   }
 
-  private fun <T : Any, Return> findAllProduct(mapper: (
+  private fun <T : Any> findAllProduct(resultSet: ResultSet, mapper: (
     id: Int,
     name: String,
     price: BigDecimal,
     tax: BigDecimal,
     total: BigDecimal?,
-  ) -> T, processor: ManyProcessor<T, Return>): Return {
-    val sql = "SELECT * FROM product"
-    val rowReader: ResultSet.() -> T = {
-      mapper(
-        getInt(1),
-        getString(2),
-        getBigDecimal(3),
-        getBigDecimal(4),
-        getBigDecimal(5),
-      )
-    }
-    return processor.invoke(sql, rowReader, null)
+  ) -> T): T = resultSet.run {
+    mapper(
+      getInt(1),
+      getString(2),
+      getBigDecimal(3),
+      getBigDecimal(4),
+      getBigDecimal(5),
+    )
   }
 
   override fun <T : Any> findAllProduct(mapper: (
@@ -1133,7 +1088,13 @@ public class PostgresQueries(
     price: BigDecimal,
     tax: BigDecimal,
     total: BigDecimal?,
-  ) -> T): Many<T> = findAllProduct(mapper, driver::queryMany)
+  ) -> T): Many<T> {
+    val sql = "SELECT * FROM product"
+    val rowReader: ResultSet.() -> T = {
+      findAllProduct(this, mapper)
+    }
+    return driver.queryMany(sql, rowReader)
+  }
 
   override fun <T : Any> findAllProductDynamically(mapper: (
     id: Int,
@@ -1141,7 +1102,13 @@ public class PostgresQueries(
     price: BigDecimal,
     tax: BigDecimal,
     total: BigDecimal?,
-  ) -> T): Query<T> = findAllProduct(mapper) { sql, rowReader, _ -> driver.dynamic(sql, rowReader) }
+  ) -> T): Query<T> {
+    val sql = "SELECT * FROM product"
+    val rowReader: ResultSet.() -> T = {
+      findAllProduct(this, mapper)
+    }
+    return driver.dynamic(sql, rowReader)
+  }
 
   @Throws(SQLException::class)
   override fun <T : Any> countProduct(mapper: (count: Long) -> T): T {
@@ -1203,16 +1170,12 @@ public class PostgresQueries(
     }
   }
 
-  private fun <T : Any, Return> findQuotedColumnsById(
+  override fun <T : Any> findQuotedColumnsById(id: Int, mapper: (
     id: Int,
-    mapper: (
-      id: Int,
-      Foo: String,
-      `My Col`: String?,
-      Select: String?,
-    ) -> T,
-    processor: ManyProcessor<T, Return>,
-  ): Return {
+    Foo: String,
+    `My Col`: String?,
+    Select: String?,
+  ) -> T): Many<T> {
     val sql = "SELECT * FROM quoted_columns WHERE id = ?"
     val rowReader: ResultSet.() -> T = {
       mapper(
@@ -1222,18 +1185,10 @@ public class PostgresQueries(
         getString(4),
       )
     }
-    val queryBinder: (PreparedStatement.() -> Unit)? = {
+    return driver.queryMany(sql, rowReader) {
       setInt(1, id)
     }
-    return processor.invoke(sql, rowReader, queryBinder)
   }
-
-  override fun <T : Any> findQuotedColumnsById(id: Int, mapper: (
-    id: Int,
-    Foo: String,
-    `My Col`: String?,
-    Select: String?,
-  ) -> T): Many<T> = findQuotedColumnsById(id, mapper, driver::queryMany)
 
   @Throws(SQLException::class)
   override fun <T : Any> existsQuotedColumnsById(id: Int, mapper: (exists: Boolean) -> T): T {
@@ -1268,22 +1223,18 @@ public class PostgresQueries(
     }
   }
 
-  private fun <T : Any, Return> findAllQuotedColumns(mapper: (
+  private fun <T : Any> findAllQuotedColumns(resultSet: ResultSet, mapper: (
     id: Int,
     Foo: String,
     `My Col`: String?,
     Select: String?,
-  ) -> T, processor: ManyProcessor<T, Return>): Return {
-    val sql = "SELECT * FROM quoted_columns"
-    val rowReader: ResultSet.() -> T = {
-      mapper(
-        getInt(1),
-        getString(2),
-        getString(3),
-        getString(4),
-      )
-    }
-    return processor.invoke(sql, rowReader, null)
+  ) -> T): T = resultSet.run {
+    mapper(
+      getInt(1),
+      getString(2),
+      getString(3),
+      getString(4),
+    )
   }
 
   override fun <T : Any> findAllQuotedColumns(mapper: (
@@ -1291,14 +1242,26 @@ public class PostgresQueries(
     Foo: String,
     `My Col`: String?,
     Select: String?,
-  ) -> T): Many<T> = findAllQuotedColumns(mapper, driver::queryMany)
+  ) -> T): Many<T> {
+    val sql = "SELECT * FROM quoted_columns"
+    val rowReader: ResultSet.() -> T = {
+      findAllQuotedColumns(this, mapper)
+    }
+    return driver.queryMany(sql, rowReader)
+  }
 
   override fun <T : Any> findAllQuotedColumnsDynamically(mapper: (
     id: Int,
     Foo: String,
     `My Col`: String?,
     Select: String?,
-  ) -> T): Query<T> = findAllQuotedColumns(mapper) { sql, rowReader, _ -> driver.dynamic(sql, rowReader) }
+  ) -> T): Query<T> {
+    val sql = "SELECT * FROM quoted_columns"
+    val rowReader: ResultSet.() -> T = {
+      findAllQuotedColumns(this, mapper)
+    }
+    return driver.dynamic(sql, rowReader)
+  }
 
   @Throws(SQLException::class)
   override fun <T : Any> countQuotedColumns(mapper: (count: Long) -> T): T {
@@ -1356,15 +1319,11 @@ public class PostgresQueries(
     }
   }
 
-  private fun <T : Any, Return> findTagGroupById(
+  override fun <T : Any> findTagGroupById(id: Int, mapper: (
     id: Int,
-    mapper: (
-      id: Int,
-      required_tags: IntSet,
-      optional_tags: IntSet?,
-    ) -> T,
-    processor: ManyProcessor<T, Return>,
-  ): Return {
+    required_tags: IntSet,
+    optional_tags: IntSet?,
+  ) -> T): Many<T> {
     val sql = "SELECT * FROM tag_group WHERE id = ?"
     val rowReader: ResultSet.() -> T = {
       mapper(
@@ -1373,17 +1332,10 @@ public class PostgresQueries(
         getArray(3)?.mapElements { getInt(2).takeUnless { wasNull() } }?.let { intSetAdapter.decode(it) },
       )
     }
-    val queryBinder: (PreparedStatement.() -> Unit)? = {
+    return driver.queryMany(sql, rowReader) {
       setInt(1, id)
     }
-    return processor.invoke(sql, rowReader, queryBinder)
   }
-
-  override fun <T : Any> findTagGroupById(id: Int, mapper: (
-    id: Int,
-    required_tags: IntSet,
-    optional_tags: IntSet?,
-  ) -> T): Many<T> = findTagGroupById(id, mapper, driver::queryMany)
 
   @Throws(SQLException::class)
   override fun <T : Any> existsTagGroupById(id: Int, mapper: (exists: Boolean) -> T): T {
@@ -1418,33 +1370,41 @@ public class PostgresQueries(
     }
   }
 
-  private fun <T : Any, Return> findAllTagGroup(mapper: (
+  private fun <T : Any> findAllTagGroup(resultSet: ResultSet, mapper: (
     id: Int,
     required_tags: IntSet,
     optional_tags: IntSet?,
-  ) -> T, processor: ManyProcessor<T, Return>): Return {
-    val sql = "SELECT * FROM tag_group"
-    val rowReader: ResultSet.() -> T = {
-      mapper(
-        getInt(1),
-        intSetAdapter.decode(getArray(2).mapElements { getInt(2).takeUnless { wasNull() } }),
-        getArray(3)?.mapElements { getInt(2).takeUnless { wasNull() } }?.let { intSetAdapter.decode(it) },
-      )
-    }
-    return processor.invoke(sql, rowReader, null)
+  ) -> T): T = resultSet.run {
+    mapper(
+      getInt(1),
+      intSetAdapter.decode(getArray(2).mapElements { getInt(2).takeUnless { wasNull() } }),
+      getArray(3)?.mapElements { getInt(2).takeUnless { wasNull() } }?.let { intSetAdapter.decode(it) },
+    )
   }
 
   override fun <T : Any> findAllTagGroup(mapper: (
     id: Int,
     required_tags: IntSet,
     optional_tags: IntSet?,
-  ) -> T): Many<T> = findAllTagGroup(mapper, driver::queryMany)
+  ) -> T): Many<T> {
+    val sql = "SELECT * FROM tag_group"
+    val rowReader: ResultSet.() -> T = {
+      findAllTagGroup(this, mapper)
+    }
+    return driver.queryMany(sql, rowReader)
+  }
 
   override fun <T : Any> findAllTagGroupDynamically(mapper: (
     id: Int,
     required_tags: IntSet,
     optional_tags: IntSet?,
-  ) -> T): Query<T> = findAllTagGroup(mapper) { sql, rowReader, _ -> driver.dynamic(sql, rowReader) }
+  ) -> T): Query<T> {
+    val sql = "SELECT * FROM tag_group"
+    val rowReader: ResultSet.() -> T = {
+      findAllTagGroup(this, mapper)
+    }
+    return driver.dynamic(sql, rowReader)
+  }
 
   @Throws(SQLException::class)
   override fun <T : Any> countTagGroup(mapper: (count: Long) -> T): T {

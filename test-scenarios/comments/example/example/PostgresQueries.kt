@@ -1,6 +1,5 @@
 package example
 
-import java.sql.PreparedStatement
 import java.sql.ResultSet
 import java.sql.SQLException
 import kotlin.Any
@@ -14,7 +13,6 @@ import kotlin.Unit
 import kotlin.collections.Iterable
 import kotlin.jvm.Throws
 import norm.Many
-import norm.ManyProcessor
 import norm.NormDriver
 import norm.Query
 import norm.RollbackException
@@ -188,17 +186,13 @@ public class PostgresQueries(
     }
   }
 
-  private fun <T : Any, Return> listBooksByAuthor(
+  override fun <T : Any> listBooksByAuthor(author_id: Int, mapper: (
+    id: Int,
+    title: String,
     author_id: Int,
-    mapper: (
-      id: Int,
-      title: String,
-      author_id: Int,
-      published_year: Int?,
-      isbn: String?,
-    ) -> T,
-    processor: ManyProcessor<T, Return>,
-  ): Return {
+    published_year: Int?,
+    isbn: String?,
+  ) -> T): Many<T> {
     val sql = "SELECT * FROM book WHERE author_id = ?"
     val rowReader: ResultSet.() -> T = {
       mapper(
@@ -209,47 +203,9 @@ public class PostgresQueries(
         getString(5),
       )
     }
-    val queryBinder: (PreparedStatement.() -> Unit)? = {
+    return driver.queryMany(sql, rowReader) {
       setInt(1, author_id)
     }
-    return processor.invoke(sql, rowReader, queryBinder)
-  }
-
-  override fun <T : Any> listBooksByAuthor(author_id: Int, mapper: (
-    id: Int,
-    title: String,
-    author_id: Int,
-    published_year: Int?,
-    isbn: String?,
-  ) -> T): Many<T> = listBooksByAuthor(author_id, mapper, driver::queryMany)
-
-  private fun <T : Any, Return> listBooksByYearRange(
-    published_year: Int,
-    published_year2: Int,
-    mapper: (
-      id: Int,
-      title: String,
-      author_id: Int,
-      published_year: Int?,
-      isbn: String?,
-    ) -> T,
-    processor: ManyProcessor<T, Return>,
-  ): Return {
-    val sql = "SELECT * FROM book WHERE published_year >= ? AND published_year <= ?"
-    val rowReader: ResultSet.() -> T = {
-      mapper(
-        getInt(1),
-        getString(2),
-        getInt(3),
-        getInt(4).takeUnless { wasNull() },
-        getString(5),
-      )
-    }
-    val queryBinder: (PreparedStatement.() -> Unit)? = {
-      setInt(1, published_year)
-      setInt(2, published_year2)
-    }
-    return processor.invoke(sql, rowReader, queryBinder)
   }
 
   override fun <T : Any> listBooksByYearRange(
@@ -262,7 +218,22 @@ public class PostgresQueries(
       published_year: Int?,
       isbn: String?,
     ) -> T,
-  ): Many<T> = listBooksByYearRange(published_year, published_year2, mapper, driver::queryMany)
+  ): Many<T> {
+    val sql = "SELECT * FROM book WHERE published_year >= ? AND published_year <= ?"
+    val rowReader: ResultSet.() -> T = {
+      mapper(
+        getInt(1),
+        getString(2),
+        getInt(3),
+        getInt(4).takeUnless { wasNull() },
+        getString(5),
+      )
+    }
+    return driver.queryMany(sql, rowReader) {
+      setInt(1, published_year)
+      setInt(2, published_year2)
+    }
+  }
 
   @Throws(SQLException::class)
   override fun createAccount(username: String, crypt_param1: String) {
@@ -316,23 +287,34 @@ public class PostgresQueries(
     }
   }
 
-  private fun <T : Any, Return> getBooksWithTrailingComment(mapper: (id: Int, title: String) -> T, processor: ManyProcessor<T, Return>): Return {
+  private fun <T : Any> getBooksWithTrailingComment(resultSet: ResultSet, mapper: (id: Int, title: String) -> T): T = resultSet.run {
+    mapper(
+      getInt(1),
+      getString(2),
+    )
+  }
+
+  override fun <T : Any> getBooksWithTrailingComment(mapper: (id: Int, title: String) -> T): Many<T> {
     val sql = """
         |SELECT id, title FROM book
         |-- only rows with a title
         """.trimMargin()
     val rowReader: ResultSet.() -> T = {
-      mapper(
-        getInt(1),
-        getString(2),
-      )
+      getBooksWithTrailingComment(this, mapper)
     }
-    return processor.invoke(sql, rowReader, null)
+    return driver.queryMany(sql, rowReader)
   }
 
-  override fun <T : Any> getBooksWithTrailingComment(mapper: (id: Int, title: String) -> T): Many<T> = getBooksWithTrailingComment(mapper, driver::queryMany)
-
-  override fun <T : Any> getBooksWithTrailingCommentDynamically(mapper: (id: Int, title: String) -> T): Query<T> = getBooksWithTrailingComment(mapper) { sql, rowReader, _ -> driver.dynamic(sql, rowReader) }
+  override fun <T : Any> getBooksWithTrailingCommentDynamically(mapper: (id: Int, title: String) -> T): Query<T> {
+    val sql = """
+        |SELECT id, title FROM book
+        |-- only rows with a title
+        """.trimMargin()
+    val rowReader: ResultSet.() -> T = {
+      getBooksWithTrailingComment(this, mapper)
+    }
+    return driver.dynamic(sql, rowReader)
+  }
 
   @Throws(SQLException::class)
   override fun <T : Any> getOrderIdAndUser(id: Int, mapper: (id: Int, user: String) -> T): T {

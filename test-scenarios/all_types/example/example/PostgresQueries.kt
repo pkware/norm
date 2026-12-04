@@ -29,7 +29,6 @@ import kotlin.Unit
 import kotlin.collections.Iterable
 import kotlin.jvm.Throws
 import norm.Many
-import norm.ManyProcessor
 import norm.NormDriver
 import norm.Query
 import norm.RollbackException
@@ -59,7 +58,7 @@ public class PostgresQueries(
   )
   override fun <R> transactionWithResult(readOnly: Boolean, body: TransactionScope.() -> R): R = connectionProvider.transactionWithResult(readOnly, body)
 
-  private fun <T : Any, Return> all(mapper: (
+  private fun <T : Any> all(resultSet: ResultSet, mapper: (
     smallserial_type: Short,
     serial2_type: Short,
     pg_serial2_type: Short,
@@ -165,118 +164,114 @@ public class PostgresQueries(
     timestamptz_array_notnull_type: Array<Instant?>,
     oid_array_type: Array<Long?>?,
     oid_array_notnull_type: Array<Long?>,
-  ) -> T, processor: ManyProcessor<T, Return>): Return {
-    val sql = "SELECT * FROM type"
-    val rowReader: ResultSet.() -> T = {
-      mapper(
-        getShort(1),
-        getShort(2),
-        getShort(3),
-        getInt(4),
-        getInt(5),
-        getInt(6),
-        getLong(7),
-        getLong(8),
-        getLong(9),
-        getShort(10).takeUnless { wasNull() },
-        getShort(11),
-        getShort(12).takeUnless { wasNull() },
-        getInt(13).takeUnless { wasNull() },
-        getInt(14).takeUnless { wasNull() },
-        getInt(15),
-        getInt(16).takeUnless { wasNull() },
-        getLong(17).takeUnless { wasNull() },
-        getLong(18),
-        getLong(19).takeUnless { wasNull() },
-        getFloat(20).takeUnless { wasNull() },
-        getFloat(21),
-        getFloat(22).takeUnless { wasNull() },
-        getDouble(23).takeUnless { wasNull() },
-        getDouble(24).takeUnless { wasNull() },
-        getDouble(25),
-        getDouble(26).takeUnless { wasNull() },
-        getBigDecimal(27),
-        getBigDecimal(28),
-        getBoolean(29).takeUnless { wasNull() },
-        getBoolean(30).takeUnless { wasNull() },
-        getString(31),
-        getString(32),
-        getBlob(33),
-        getString(34),
-        getString(35),
-        getString(36),
-        getString(37),
-        getString(38),
-        getString(39),
-        getString(40),
-        getString(41),
-        getArray(42)?.mapElements { getString(2) },
-        getString(43),
-        getString(44),
-        getString(45),
-        getString(46),
-        getString(47),
-        getString(48),
-        getObject(49, LocalDate::class.java),
-        getObject(50, LocalDate::class.java),
-        getObject(51, LocalDate::class.java),
-        getObject(52, LocalTime::class.java),
-        getObject(53, LocalTime::class.java),
-        getObject(54, LocalTime::class.java),
-        getObject(55, OffsetTime::class.java),
-        getObject(56, OffsetTime::class.java),
-        getObject(57, OffsetTime::class.java),
-        getObject(58, LocalDateTime::class.java),
-        getObject(59, LocalDateTime::class.java),
-        getObject(60, LocalDateTime::class.java),
-        getObject(61, OffsetDateTime::class.java)?.toInstant(),
-        getObject(62, OffsetDateTime::class.java).toInstant(),
-        getObject(63, OffsetDateTime::class.java)?.toInstant(),
-        getObject(64, UUID::class.java),
-        getObject(65, UUID::class.java),
-        getObject(66, UUID::class.java),
-        getBytes(67),
-        getBytes(68),
-        getBytes(69),
-        getArray(70)?.mapElements { getInt(2).takeUnless { wasNull() } },
-        getArray(71).mapElements { getInt(2).takeUnless { wasNull() } },
-        getArray(72)?.mapElements { getString(2) },
-        getArray(73).mapElements { getString(2) },
-        getArray(74)?.mapElements { getShort(2).takeUnless { wasNull() } },
-        getArray(75).mapElements { getShort(2).takeUnless { wasNull() } },
-        getArray(76)?.mapElements { getLong(2).takeUnless { wasNull() } },
-        getArray(77).mapElements { getLong(2).takeUnless { wasNull() } },
-        getArray(78)?.mapElements { getFloat(2).takeUnless { wasNull() } },
-        getArray(79).mapElements { getFloat(2).takeUnless { wasNull() } },
-        getArray(80)?.mapElements { getDouble(2).takeUnless { wasNull() } },
-        getArray(81).mapElements { getDouble(2).takeUnless { wasNull() } },
-        getArray(82)?.mapElements { getBigDecimal(2) },
-        getArray(83).mapElements { getBigDecimal(2) },
-        getArray(84)?.mapElements { getBoolean(2).takeUnless { wasNull() } },
-        getArray(85).mapElements { getBoolean(2).takeUnless { wasNull() } },
-        getArray(86)?.mapElements { getString(2) },
-        getArray(87).mapElements { getString(2) },
-        getArray(88)?.mapElements { getString(2) },
-        getArray(89).mapElements { getString(2) },
-        getArray(90)?.mapElements { getBytes(2) },
-        getArray(91).mapElements { getBytes(2) },
-        getArray(92)?.mapElements { getObject(2, UUID::class.java) },
-        getArray(93).mapElements { getObject(2, UUID::class.java) },
-        getArray(94)?.mapElements { getObject(2, LocalDate::class.java) },
-        getArray(95).mapElements { getObject(2, LocalDate::class.java) },
-        getArray(96)?.mapElements { getObject(2, LocalTime::class.java) },
-        getArray(97).mapElements { getObject(2, LocalTime::class.java) },
-        getArray(98)?.mapElements { getObject(2, OffsetTime::class.java) },
-        getArray(99).mapElements { getObject(2, OffsetTime::class.java) },
-        getArray(100)?.mapElements { getObject(2, LocalDateTime::class.java) },
-        getArray(101).mapElements { getObject(2, LocalDateTime::class.java) },
-        getArray(102)?.mapElements { getObject(2, OffsetDateTime::class.java)?.toInstant() },
-        getArray(103).mapElements { getObject(2, OffsetDateTime::class.java)?.toInstant() },
-        getArray(104)?.mapElements { getLong(2).takeUnless { wasNull() } },
-        getArray(105).mapElements { getLong(2).takeUnless { wasNull() } },
-      )
-    }
-    return processor.invoke(sql, rowReader, null)
+  ) -> T): T = resultSet.run {
+    mapper(
+      getShort(1),
+      getShort(2),
+      getShort(3),
+      getInt(4),
+      getInt(5),
+      getInt(6),
+      getLong(7),
+      getLong(8),
+      getLong(9),
+      getShort(10).takeUnless { wasNull() },
+      getShort(11),
+      getShort(12).takeUnless { wasNull() },
+      getInt(13).takeUnless { wasNull() },
+      getInt(14).takeUnless { wasNull() },
+      getInt(15),
+      getInt(16).takeUnless { wasNull() },
+      getLong(17).takeUnless { wasNull() },
+      getLong(18),
+      getLong(19).takeUnless { wasNull() },
+      getFloat(20).takeUnless { wasNull() },
+      getFloat(21),
+      getFloat(22).takeUnless { wasNull() },
+      getDouble(23).takeUnless { wasNull() },
+      getDouble(24).takeUnless { wasNull() },
+      getDouble(25),
+      getDouble(26).takeUnless { wasNull() },
+      getBigDecimal(27),
+      getBigDecimal(28),
+      getBoolean(29).takeUnless { wasNull() },
+      getBoolean(30).takeUnless { wasNull() },
+      getString(31),
+      getString(32),
+      getBlob(33),
+      getString(34),
+      getString(35),
+      getString(36),
+      getString(37),
+      getString(38),
+      getString(39),
+      getString(40),
+      getString(41),
+      getArray(42)?.mapElements { getString(2) },
+      getString(43),
+      getString(44),
+      getString(45),
+      getString(46),
+      getString(47),
+      getString(48),
+      getObject(49, LocalDate::class.java),
+      getObject(50, LocalDate::class.java),
+      getObject(51, LocalDate::class.java),
+      getObject(52, LocalTime::class.java),
+      getObject(53, LocalTime::class.java),
+      getObject(54, LocalTime::class.java),
+      getObject(55, OffsetTime::class.java),
+      getObject(56, OffsetTime::class.java),
+      getObject(57, OffsetTime::class.java),
+      getObject(58, LocalDateTime::class.java),
+      getObject(59, LocalDateTime::class.java),
+      getObject(60, LocalDateTime::class.java),
+      getObject(61, OffsetDateTime::class.java)?.toInstant(),
+      getObject(62, OffsetDateTime::class.java).toInstant(),
+      getObject(63, OffsetDateTime::class.java)?.toInstant(),
+      getObject(64, UUID::class.java),
+      getObject(65, UUID::class.java),
+      getObject(66, UUID::class.java),
+      getBytes(67),
+      getBytes(68),
+      getBytes(69),
+      getArray(70)?.mapElements { getInt(2).takeUnless { wasNull() } },
+      getArray(71).mapElements { getInt(2).takeUnless { wasNull() } },
+      getArray(72)?.mapElements { getString(2) },
+      getArray(73).mapElements { getString(2) },
+      getArray(74)?.mapElements { getShort(2).takeUnless { wasNull() } },
+      getArray(75).mapElements { getShort(2).takeUnless { wasNull() } },
+      getArray(76)?.mapElements { getLong(2).takeUnless { wasNull() } },
+      getArray(77).mapElements { getLong(2).takeUnless { wasNull() } },
+      getArray(78)?.mapElements { getFloat(2).takeUnless { wasNull() } },
+      getArray(79).mapElements { getFloat(2).takeUnless { wasNull() } },
+      getArray(80)?.mapElements { getDouble(2).takeUnless { wasNull() } },
+      getArray(81).mapElements { getDouble(2).takeUnless { wasNull() } },
+      getArray(82)?.mapElements { getBigDecimal(2) },
+      getArray(83).mapElements { getBigDecimal(2) },
+      getArray(84)?.mapElements { getBoolean(2).takeUnless { wasNull() } },
+      getArray(85).mapElements { getBoolean(2).takeUnless { wasNull() } },
+      getArray(86)?.mapElements { getString(2) },
+      getArray(87).mapElements { getString(2) },
+      getArray(88)?.mapElements { getString(2) },
+      getArray(89).mapElements { getString(2) },
+      getArray(90)?.mapElements { getBytes(2) },
+      getArray(91).mapElements { getBytes(2) },
+      getArray(92)?.mapElements { getObject(2, UUID::class.java) },
+      getArray(93).mapElements { getObject(2, UUID::class.java) },
+      getArray(94)?.mapElements { getObject(2, LocalDate::class.java) },
+      getArray(95).mapElements { getObject(2, LocalDate::class.java) },
+      getArray(96)?.mapElements { getObject(2, LocalTime::class.java) },
+      getArray(97).mapElements { getObject(2, LocalTime::class.java) },
+      getArray(98)?.mapElements { getObject(2, OffsetTime::class.java) },
+      getArray(99).mapElements { getObject(2, OffsetTime::class.java) },
+      getArray(100)?.mapElements { getObject(2, LocalDateTime::class.java) },
+      getArray(101).mapElements { getObject(2, LocalDateTime::class.java) },
+      getArray(102)?.mapElements { getObject(2, OffsetDateTime::class.java)?.toInstant() },
+      getArray(103).mapElements { getObject(2, OffsetDateTime::class.java)?.toInstant() },
+      getArray(104)?.mapElements { getLong(2).takeUnless { wasNull() } },
+      getArray(105).mapElements { getLong(2).takeUnless { wasNull() } },
+    )
   }
 
   override fun <T : Any> all(mapper: (
@@ -385,7 +380,13 @@ public class PostgresQueries(
     timestamptz_array_notnull_type: Array<Instant?>,
     oid_array_type: Array<Long?>?,
     oid_array_notnull_type: Array<Long?>,
-  ) -> T): Many<T> = all(mapper, driver::queryMany)
+  ) -> T): Many<T> {
+    val sql = "SELECT * FROM type"
+    val rowReader: ResultSet.() -> T = {
+      all(this, mapper)
+    }
+    return driver.queryMany(sql, rowReader)
+  }
 
   override fun <T : Any> allDynamically(mapper: (
     smallserial_type: Short,
@@ -493,7 +494,13 @@ public class PostgresQueries(
     timestamptz_array_notnull_type: Array<Instant?>,
     oid_array_type: Array<Long?>?,
     oid_array_notnull_type: Array<Long?>,
-  ) -> T): Query<T> = all(mapper) { sql, rowReader, _ -> driver.dynamic(sql, rowReader) }
+  ) -> T): Query<T> {
+    val sql = "SELECT * FROM type"
+    val rowReader: ResultSet.() -> T = {
+      all(this, mapper)
+    }
+    return driver.dynamic(sql, rowReader)
+  }
 
   @Throws(SQLException::class)
   override fun <T : Any> single(mapper: (string_type: String) -> T): T {
@@ -625,117 +632,113 @@ public class PostgresQueries(
     }
   }
 
-  private fun <T : Any, Return> filterByStringType(
+  override fun <T : Any> filterByStringType(string_type: String, mapper: (
+    smallserial_type: Short,
+    serial2_type: Short,
+    pg_serial2_type: Short,
+    serial_type: Int,
+    serial4_type: Int,
+    pg_serial4_type: Int,
+    bigserial_type: Long,
+    serial8_type: Long,
+    pg_serial8_type: Long,
+    smallint_type: Short?,
+    int2_type: Short,
+    pg_int2_type: Short?,
+    integer_type: Int?,
+    int_type: Int?,
+    int4_type: Int,
+    pg_int4_type: Int?,
+    bigint_type: Long?,
+    int8_type: Long,
+    pg_int8_type: Long?,
+    real_type: Float?,
+    float4_type: Float,
+    pg_float4_type: Float?,
+    float_type: Double?,
+    double_type: Double?,
+    float8_type: Double,
+    pg_float8_type: Double?,
+    numeric_type: BigDecimal?,
+    pg_numeric_type: BigDecimal?,
+    bool_type: Boolean?,
+    pg_bool_type: Boolean?,
+    json_type: String?,
+    jsonb_type: String?,
+    blob_type: Blob?,
+    xid_type: String?,
+    xid_notnull_type: String,
+    xid8_type: String?,
+    xid8_notnull_type: String,
+    tid_type: String?,
+    tid_notnull_type: String,
+    cid_type: String?,
+    cid_notnull_type: String,
+    xid_array_type: Array<String?>?,
+    text_type: String?,
+    varchar_type: String?,
+    pg_varchar_type: String?,
+    bpchar_type: String?,
+    pg_bpchar_type: String?,
     string_type: String,
-    mapper: (
-      smallserial_type: Short,
-      serial2_type: Short,
-      pg_serial2_type: Short,
-      serial_type: Int,
-      serial4_type: Int,
-      pg_serial4_type: Int,
-      bigserial_type: Long,
-      serial8_type: Long,
-      pg_serial8_type: Long,
-      smallint_type: Short?,
-      int2_type: Short,
-      pg_int2_type: Short?,
-      integer_type: Int?,
-      int_type: Int?,
-      int4_type: Int,
-      pg_int4_type: Int?,
-      bigint_type: Long?,
-      int8_type: Long,
-      pg_int8_type: Long?,
-      real_type: Float?,
-      float4_type: Float,
-      pg_float4_type: Float?,
-      float_type: Double?,
-      double_type: Double?,
-      float8_type: Double,
-      pg_float8_type: Double?,
-      numeric_type: BigDecimal?,
-      pg_numeric_type: BigDecimal?,
-      bool_type: Boolean?,
-      pg_bool_type: Boolean?,
-      json_type: String?,
-      jsonb_type: String?,
-      blob_type: Blob?,
-      xid_type: String?,
-      xid_notnull_type: String,
-      xid8_type: String?,
-      xid8_notnull_type: String,
-      tid_type: String?,
-      tid_notnull_type: String,
-      cid_type: String?,
-      cid_notnull_type: String,
-      xid_array_type: Array<String?>?,
-      text_type: String?,
-      varchar_type: String?,
-      pg_varchar_type: String?,
-      bpchar_type: String?,
-      pg_bpchar_type: String?,
-      string_type: String,
-      date_type: LocalDate?,
-      date_notnull_type: LocalDate,
-      pg_date_type: LocalDate?,
-      time_type: LocalTime?,
-      time_notnull_type: LocalTime,
-      pg_time_type: LocalTime?,
-      timetz_type: OffsetTime?,
-      timetz_notnull_type: OffsetTime,
-      pg_timetz_type: OffsetTime?,
-      timestamp_type: LocalDateTime?,
-      timestamp_notnull_type: LocalDateTime,
-      pg_timestamp_type: LocalDateTime?,
-      timestamptz_type: Instant?,
-      timestamptz_notnull_type: Instant,
-      pg_timestamptz_type: Instant?,
-      uuid_type: UUID?,
-      uuid_notnull_type: UUID,
-      pg_uuid_type: UUID?,
-      bytea_type: ByteArray?,
-      bytea_notnull_type: ByteArray,
-      pg_bytea_type: ByteArray?,
-      int_array_type: Array<Int?>?,
-      int_array_notnull_type: Array<Int?>,
-      text_array_type: Array<String?>?,
-      text_array_notnull_type: Array<String?>,
-      int2_array_type: Array<Short?>?,
-      int2_array_notnull_type: Array<Short?>,
-      int8_array_type: Array<Long?>?,
-      int8_array_notnull_type: Array<Long?>,
-      float4_array_type: Array<Float?>?,
-      float4_array_notnull_type: Array<Float?>,
-      float8_array_type: Array<Double?>?,
-      float8_array_notnull_type: Array<Double?>,
-      numeric_array_type: Array<BigDecimal?>?,
-      numeric_array_notnull_type: Array<BigDecimal?>,
-      bool_array_type: Array<Boolean?>?,
-      bool_array_notnull_type: Array<Boolean?>,
-      json_array_type: Array<String?>?,
-      json_array_notnull_type: Array<String?>,
-      jsonb_array_type: Array<String?>?,
-      jsonb_array_notnull_type: Array<String?>,
-      bytea_array_type: Array<ByteArray?>?,
-      bytea_array_notnull_type: Array<ByteArray?>,
-      uuid_array_type: Array<UUID?>?,
-      uuid_array_notnull_type: Array<UUID?>,
-      date_array_type: Array<LocalDate?>?,
-      date_array_notnull_type: Array<LocalDate?>,
-      time_array_type: Array<LocalTime?>?,
-      time_array_notnull_type: Array<LocalTime?>,
-      timetz_array_type: Array<OffsetTime?>?,
-      timetz_array_notnull_type: Array<OffsetTime?>,
-      timestamp_array_type: Array<LocalDateTime?>?,
-      timestamp_array_notnull_type: Array<LocalDateTime?>,
-      timestamptz_array_type: Array<Instant?>?,
-      timestamptz_array_notnull_type: Array<Instant?>,
-      oid_array_type: Array<Long?>?,
-      oid_array_notnull_type: Array<Long?>,
-    ) -> T,
-    processor: ManyProcessor<T, Return>,
-  ): Return {
+    date_type: LocalDate?,
+    date_notnull_type: LocalDate,
+    pg_date_type: LocalDate?,
+    time_type: LocalTime?,
+    time_notnull_type: LocalTime,
+    pg_time_type: LocalTime?,
+    timetz_type: OffsetTime?,
+    timetz_notnull_type: OffsetTime,
+    pg_timetz_type: OffsetTime?,
+    timestamp_type: LocalDateTime?,
+    timestamp_notnull_type: LocalDateTime,
+    pg_timestamp_type: LocalDateTime?,
+    timestamptz_type: Instant?,
+    timestamptz_notnull_type: Instant,
+    pg_timestamptz_type: Instant?,
+    uuid_type: UUID?,
+    uuid_notnull_type: UUID,
+    pg_uuid_type: UUID?,
+    bytea_type: ByteArray?,
+    bytea_notnull_type: ByteArray,
+    pg_bytea_type: ByteArray?,
+    int_array_type: Array<Int?>?,
+    int_array_notnull_type: Array<Int?>,
+    text_array_type: Array<String?>?,
+    text_array_notnull_type: Array<String?>,
+    int2_array_type: Array<Short?>?,
+    int2_array_notnull_type: Array<Short?>,
+    int8_array_type: Array<Long?>?,
+    int8_array_notnull_type: Array<Long?>,
+    float4_array_type: Array<Float?>?,
+    float4_array_notnull_type: Array<Float?>,
+    float8_array_type: Array<Double?>?,
+    float8_array_notnull_type: Array<Double?>,
+    numeric_array_type: Array<BigDecimal?>?,
+    numeric_array_notnull_type: Array<BigDecimal?>,
+    bool_array_type: Array<Boolean?>?,
+    bool_array_notnull_type: Array<Boolean?>,
+    json_array_type: Array<String?>?,
+    json_array_notnull_type: Array<String?>,
+    jsonb_array_type: Array<String?>?,
+    jsonb_array_notnull_type: Array<String?>,
+    bytea_array_type: Array<ByteArray?>?,
+    bytea_array_notnull_type: Array<ByteArray?>,
+    uuid_array_type: Array<UUID?>?,
+    uuid_array_notnull_type: Array<UUID?>,
+    date_array_type: Array<LocalDate?>?,
+    date_array_notnull_type: Array<LocalDate?>,
+    time_array_type: Array<LocalTime?>?,
+    time_array_notnull_type: Array<LocalTime?>,
+    timetz_array_type: Array<OffsetTime?>?,
+    timetz_array_notnull_type: Array<OffsetTime?>,
+    timestamp_array_type: Array<LocalDateTime?>?,
+    timestamp_array_notnull_type: Array<LocalDateTime?>,
+    timestamptz_array_type: Array<Instant?>?,
+    timestamptz_array_notnull_type: Array<Instant?>,
+    oid_array_type: Array<Long?>?,
+    oid_array_notnull_type: Array<Long?>,
+  ) -> T): Many<T> {
     val sql = "SELECT * FROM type WHERE string_type = ?"
     val rowReader: ResultSet.() -> T = {
       mapper(
@@ -846,147 +849,46 @@ public class PostgresQueries(
         getArray(105).mapElements { getLong(2).takeUnless { wasNull() } },
       )
     }
-    val queryBinder: (PreparedStatement.() -> Unit)? = {
+    return driver.queryMany(sql, rowReader) {
       setString(1, string_type)
     }
-    return processor.invoke(sql, rowReader, queryBinder)
   }
 
-  override fun <T : Any> filterByStringType(string_type: String, mapper: (
-    smallserial_type: Short,
-    serial2_type: Short,
-    pg_serial2_type: Short,
-    serial_type: Int,
-    serial4_type: Int,
-    pg_serial4_type: Int,
-    bigserial_type: Long,
-    serial8_type: Long,
-    pg_serial8_type: Long,
-    smallint_type: Short?,
-    int2_type: Short,
-    pg_int2_type: Short?,
-    integer_type: Int?,
-    int_type: Int?,
-    int4_type: Int,
-    pg_int4_type: Int?,
-    bigint_type: Long?,
-    int8_type: Long,
-    pg_int8_type: Long?,
-    real_type: Float?,
-    float4_type: Float,
-    pg_float4_type: Float?,
-    float_type: Double?,
-    double_type: Double?,
-    float8_type: Double,
-    pg_float8_type: Double?,
-    numeric_type: BigDecimal?,
-    pg_numeric_type: BigDecimal?,
-    bool_type: Boolean?,
-    pg_bool_type: Boolean?,
-    json_type: String?,
-    jsonb_type: String?,
-    blob_type: Blob?,
-    xid_type: String?,
-    xid_notnull_type: String,
-    xid8_type: String?,
-    xid8_notnull_type: String,
-    tid_type: String?,
-    tid_notnull_type: String,
-    cid_type: String?,
-    cid_notnull_type: String,
-    xid_array_type: Array<String?>?,
-    text_type: String?,
-    varchar_type: String?,
-    pg_varchar_type: String?,
-    bpchar_type: String?,
-    pg_bpchar_type: String?,
-    string_type: String,
-    date_type: LocalDate?,
-    date_notnull_type: LocalDate,
-    pg_date_type: LocalDate?,
-    time_type: LocalTime?,
-    time_notnull_type: LocalTime,
-    pg_time_type: LocalTime?,
-    timetz_type: OffsetTime?,
-    timetz_notnull_type: OffsetTime,
-    pg_timetz_type: OffsetTime?,
-    timestamp_type: LocalDateTime?,
-    timestamp_notnull_type: LocalDateTime,
-    pg_timestamp_type: LocalDateTime?,
-    timestamptz_type: Instant?,
-    timestamptz_notnull_type: Instant,
-    pg_timestamptz_type: Instant?,
-    uuid_type: UUID?,
-    uuid_notnull_type: UUID,
-    pg_uuid_type: UUID?,
-    bytea_type: ByteArray?,
-    bytea_notnull_type: ByteArray,
-    pg_bytea_type: ByteArray?,
-    int_array_type: Array<Int?>?,
-    int_array_notnull_type: Array<Int?>,
-    text_array_type: Array<String?>?,
-    text_array_notnull_type: Array<String?>,
-    int2_array_type: Array<Short?>?,
-    int2_array_notnull_type: Array<Short?>,
-    int8_array_type: Array<Long?>?,
-    int8_array_notnull_type: Array<Long?>,
-    float4_array_type: Array<Float?>?,
-    float4_array_notnull_type: Array<Float?>,
-    float8_array_type: Array<Double?>?,
-    float8_array_notnull_type: Array<Double?>,
-    numeric_array_type: Array<BigDecimal?>?,
-    numeric_array_notnull_type: Array<BigDecimal?>,
-    bool_array_type: Array<Boolean?>?,
-    bool_array_notnull_type: Array<Boolean?>,
-    json_array_type: Array<String?>?,
-    json_array_notnull_type: Array<String?>,
-    jsonb_array_type: Array<String?>?,
-    jsonb_array_notnull_type: Array<String?>,
-    bytea_array_type: Array<ByteArray?>?,
-    bytea_array_notnull_type: Array<ByteArray?>,
-    uuid_array_type: Array<UUID?>?,
-    uuid_array_notnull_type: Array<UUID?>,
-    date_array_type: Array<LocalDate?>?,
-    date_array_notnull_type: Array<LocalDate?>,
-    time_array_type: Array<LocalTime?>?,
-    time_array_notnull_type: Array<LocalTime?>,
-    timetz_array_type: Array<OffsetTime?>?,
-    timetz_array_notnull_type: Array<OffsetTime?>,
-    timestamp_array_type: Array<LocalDateTime?>?,
-    timestamp_array_notnull_type: Array<LocalDateTime?>,
-    timestamptz_array_type: Array<Instant?>?,
-    timestamptz_array_notnull_type: Array<Instant?>,
-    oid_array_type: Array<Long?>?,
-    oid_array_notnull_type: Array<Long?>,
-  ) -> T): Many<T> = filterByStringType(string_type, mapper, driver::queryMany)
-
-  private fun <T : Any, Return> listNotNullView(mapper: (
+  private fun <T : Any> listNotNullView(resultSet: ResultSet, mapper: (
     serial_type: Int,
     string_type: String,
     int4_type: Int,
-  ) -> T, processor: ManyProcessor<T, Return>): Return {
-    val sql = "SELECT * FROM not_null_view"
-    val rowReader: ResultSet.() -> T = {
-      mapper(
-        getInt(1),
-        getString(2),
-        getInt(3),
-      )
-    }
-    return processor.invoke(sql, rowReader, null)
+  ) -> T): T = resultSet.run {
+    mapper(
+      getInt(1),
+      getString(2),
+      getInt(3),
+    )
   }
 
   override fun <T : Any> listNotNullView(mapper: (
     serial_type: Int,
     string_type: String,
     int4_type: Int,
-  ) -> T): Many<T> = listNotNullView(mapper, driver::queryMany)
+  ) -> T): Many<T> {
+    val sql = "SELECT * FROM not_null_view"
+    val rowReader: ResultSet.() -> T = {
+      listNotNullView(this, mapper)
+    }
+    return driver.queryMany(sql, rowReader)
+  }
 
   override fun <T : Any> listNotNullViewDynamically(mapper: (
     serial_type: Int,
     string_type: String,
     int4_type: Int,
-  ) -> T): Query<T> = listNotNullView(mapper) { sql, rowReader, _ -> driver.dynamic(sql, rowReader) }
+  ) -> T): Query<T> {
+    val sql = "SELECT * FROM not_null_view"
+    val rowReader: ResultSet.() -> T = {
+      listNotNullView(this, mapper)
+    }
+    return driver.dynamic(sql, rowReader)
+  }
 
   @Throws(SQLException::class)
   override fun <T : Any> getTypeSummary(string_type: String, mapper: (
@@ -1007,26 +909,18 @@ public class PostgresQueries(
     }
   }
 
-  private fun <T : Any, Return> departmentEmployees(mapper: (
+  private fun <T : Any> departmentEmployees(resultSet: ResultSet, mapper: (
     id: Int,
     dept_name: String,
     employee_name: String?,
     nickname: String?,
-  ) -> T, processor: ManyProcessor<T, Return>): Return {
-    val sql = """
-        |SELECT d.id, d.name AS dept_name, e.name AS employee_name, e.nickname
-        |FROM department d
-        |LEFT JOIN employee e ON e.department_id = d.id
-        """.trimMargin()
-    val rowReader: ResultSet.() -> T = {
-      mapper(
-        getInt(1),
-        getString(2),
-        getString(3),
-        getString(4),
-      )
-    }
-    return processor.invoke(sql, rowReader, null)
+  ) -> T): T = resultSet.run {
+    mapper(
+      getInt(1),
+      getString(2),
+      getString(3),
+      getString(4),
+    )
   }
 
   override fun <T : Any> departmentEmployees(mapper: (
@@ -1034,32 +928,64 @@ public class PostgresQueries(
     dept_name: String,
     employee_name: String?,
     nickname: String?,
-  ) -> T): Many<T> = departmentEmployees(mapper, driver::queryMany)
+  ) -> T): Many<T> {
+    val sql = """
+        |SELECT d.id, d.name AS dept_name, e.name AS employee_name, e.nickname
+        |FROM department d
+        |LEFT JOIN employee e ON e.department_id = d.id
+        """.trimMargin()
+    val rowReader: ResultSet.() -> T = {
+      departmentEmployees(this, mapper)
+    }
+    return driver.queryMany(sql, rowReader)
+  }
 
   override fun <T : Any> departmentEmployeesDynamically(mapper: (
     id: Int,
     dept_name: String,
     employee_name: String?,
     nickname: String?,
-  ) -> T): Query<T> = departmentEmployees(mapper) { sql, rowReader, _ -> driver.dynamic(sql, rowReader) }
+  ) -> T): Query<T> {
+    val sql = """
+        |SELECT d.id, d.name AS dept_name, e.name AS employee_name, e.nickname
+        |FROM department d
+        |LEFT JOIN employee e ON e.department_id = d.id
+        """.trimMargin()
+    val rowReader: ResultSet.() -> T = {
+      departmentEmployees(this, mapper)
+    }
+    return driver.dynamic(sql, rowReader)
+  }
 
-  private fun <T, Return> allNames(mapper: (name: String?) -> T, processor: ManyProcessor<T, Return>): Return {
+  private fun <T> allNames(resultSet: ResultSet, mapper: (name: String?) -> T): T = resultSet.run {
+    mapper(
+      getString(1),
+    )
+  }
+
+  override fun <T> allNames(mapper: (name: String?) -> T): Many<T> {
     val sql = """
         |SELECT name FROM department
         |UNION ALL
         |SELECT name FROM employee
         """.trimMargin()
     val rowReader: ResultSet.() -> T = {
-      mapper(
-        getString(1),
-      )
+      allNames(this, mapper)
     }
-    return processor.invoke(sql, rowReader, null)
+    return driver.queryMany(sql, rowReader)
   }
 
-  override fun <T> allNames(mapper: (name: String?) -> T): Many<T> = allNames(mapper, driver::queryMany)
-
-  override fun <T> allNamesDynamically(mapper: (name: String?) -> T): Query<T> = allNames(mapper) { sql, rowReader, _ -> driver.dynamic(sql, rowReader) }
+  override fun <T> allNamesDynamically(mapper: (name: String?) -> T): Query<T> {
+    val sql = """
+        |SELECT name FROM department
+        |UNION ALL
+        |SELECT name FROM employee
+        """.trimMargin()
+    val rowReader: ResultSet.() -> T = {
+      allNames(this, mapper)
+    }
+    return driver.dynamic(sql, rowReader)
+  }
 
   @Throws(SQLException::class)
   override fun updateBothStrings(string_type: String, serial_type: Int): Int {
@@ -1310,117 +1236,113 @@ public class PostgresQueries(
     }
   }
 
-  private fun <T : Any, Return> filterByMatchingStrings(
-    `value`: String,
-    mapper: (
-      smallserial_type: Short,
-      serial2_type: Short,
-      pg_serial2_type: Short,
-      serial_type: Int,
-      serial4_type: Int,
-      pg_serial4_type: Int,
-      bigserial_type: Long,
-      serial8_type: Long,
-      pg_serial8_type: Long,
-      smallint_type: Short?,
-      int2_type: Short,
-      pg_int2_type: Short?,
-      integer_type: Int?,
-      int_type: Int?,
-      int4_type: Int,
-      pg_int4_type: Int?,
-      bigint_type: Long?,
-      int8_type: Long,
-      pg_int8_type: Long?,
-      real_type: Float?,
-      float4_type: Float,
-      pg_float4_type: Float?,
-      float_type: Double?,
-      double_type: Double?,
-      float8_type: Double,
-      pg_float8_type: Double?,
-      numeric_type: BigDecimal?,
-      pg_numeric_type: BigDecimal?,
-      bool_type: Boolean?,
-      pg_bool_type: Boolean?,
-      json_type: String?,
-      jsonb_type: String?,
-      blob_type: Blob?,
-      xid_type: String?,
-      xid_notnull_type: String,
-      xid8_type: String?,
-      xid8_notnull_type: String,
-      tid_type: String?,
-      tid_notnull_type: String,
-      cid_type: String?,
-      cid_notnull_type: String,
-      xid_array_type: Array<String?>?,
-      text_type: String?,
-      varchar_type: String?,
-      pg_varchar_type: String?,
-      bpchar_type: String?,
-      pg_bpchar_type: String?,
-      string_type: String,
-      date_type: LocalDate?,
-      date_notnull_type: LocalDate,
-      pg_date_type: LocalDate?,
-      time_type: LocalTime?,
-      time_notnull_type: LocalTime,
-      pg_time_type: LocalTime?,
-      timetz_type: OffsetTime?,
-      timetz_notnull_type: OffsetTime,
-      pg_timetz_type: OffsetTime?,
-      timestamp_type: LocalDateTime?,
-      timestamp_notnull_type: LocalDateTime,
-      pg_timestamp_type: LocalDateTime?,
-      timestamptz_type: Instant?,
-      timestamptz_notnull_type: Instant,
-      pg_timestamptz_type: Instant?,
-      uuid_type: UUID?,
-      uuid_notnull_type: UUID,
-      pg_uuid_type: UUID?,
-      bytea_type: ByteArray?,
-      bytea_notnull_type: ByteArray,
-      pg_bytea_type: ByteArray?,
-      int_array_type: Array<Int?>?,
-      int_array_notnull_type: Array<Int?>,
-      text_array_type: Array<String?>?,
-      text_array_notnull_type: Array<String?>,
-      int2_array_type: Array<Short?>?,
-      int2_array_notnull_type: Array<Short?>,
-      int8_array_type: Array<Long?>?,
-      int8_array_notnull_type: Array<Long?>,
-      float4_array_type: Array<Float?>?,
-      float4_array_notnull_type: Array<Float?>,
-      float8_array_type: Array<Double?>?,
-      float8_array_notnull_type: Array<Double?>,
-      numeric_array_type: Array<BigDecimal?>?,
-      numeric_array_notnull_type: Array<BigDecimal?>,
-      bool_array_type: Array<Boolean?>?,
-      bool_array_notnull_type: Array<Boolean?>,
-      json_array_type: Array<String?>?,
-      json_array_notnull_type: Array<String?>,
-      jsonb_array_type: Array<String?>?,
-      jsonb_array_notnull_type: Array<String?>,
-      bytea_array_type: Array<ByteArray?>?,
-      bytea_array_notnull_type: Array<ByteArray?>,
-      uuid_array_type: Array<UUID?>?,
-      uuid_array_notnull_type: Array<UUID?>,
-      date_array_type: Array<LocalDate?>?,
-      date_array_notnull_type: Array<LocalDate?>,
-      time_array_type: Array<LocalTime?>?,
-      time_array_notnull_type: Array<LocalTime?>,
-      timetz_array_type: Array<OffsetTime?>?,
-      timetz_array_notnull_type: Array<OffsetTime?>,
-      timestamp_array_type: Array<LocalDateTime?>?,
-      timestamp_array_notnull_type: Array<LocalDateTime?>,
-      timestamptz_array_type: Array<Instant?>?,
-      timestamptz_array_notnull_type: Array<Instant?>,
-      oid_array_type: Array<Long?>?,
-      oid_array_notnull_type: Array<Long?>,
-    ) -> T,
-    processor: ManyProcessor<T, Return>,
-  ): Return {
+  override fun <T : Any> filterByMatchingStrings(`value`: String, mapper: (
+    smallserial_type: Short,
+    serial2_type: Short,
+    pg_serial2_type: Short,
+    serial_type: Int,
+    serial4_type: Int,
+    pg_serial4_type: Int,
+    bigserial_type: Long,
+    serial8_type: Long,
+    pg_serial8_type: Long,
+    smallint_type: Short?,
+    int2_type: Short,
+    pg_int2_type: Short?,
+    integer_type: Int?,
+    int_type: Int?,
+    int4_type: Int,
+    pg_int4_type: Int?,
+    bigint_type: Long?,
+    int8_type: Long,
+    pg_int8_type: Long?,
+    real_type: Float?,
+    float4_type: Float,
+    pg_float4_type: Float?,
+    float_type: Double?,
+    double_type: Double?,
+    float8_type: Double,
+    pg_float8_type: Double?,
+    numeric_type: BigDecimal?,
+    pg_numeric_type: BigDecimal?,
+    bool_type: Boolean?,
+    pg_bool_type: Boolean?,
+    json_type: String?,
+    jsonb_type: String?,
+    blob_type: Blob?,
+    xid_type: String?,
+    xid_notnull_type: String,
+    xid8_type: String?,
+    xid8_notnull_type: String,
+    tid_type: String?,
+    tid_notnull_type: String,
+    cid_type: String?,
+    cid_notnull_type: String,
+    xid_array_type: Array<String?>?,
+    text_type: String?,
+    varchar_type: String?,
+    pg_varchar_type: String?,
+    bpchar_type: String?,
+    pg_bpchar_type: String?,
+    string_type: String,
+    date_type: LocalDate?,
+    date_notnull_type: LocalDate,
+    pg_date_type: LocalDate?,
+    time_type: LocalTime?,
+    time_notnull_type: LocalTime,
+    pg_time_type: LocalTime?,
+    timetz_type: OffsetTime?,
+    timetz_notnull_type: OffsetTime,
+    pg_timetz_type: OffsetTime?,
+    timestamp_type: LocalDateTime?,
+    timestamp_notnull_type: LocalDateTime,
+    pg_timestamp_type: LocalDateTime?,
+    timestamptz_type: Instant?,
+    timestamptz_notnull_type: Instant,
+    pg_timestamptz_type: Instant?,
+    uuid_type: UUID?,
+    uuid_notnull_type: UUID,
+    pg_uuid_type: UUID?,
+    bytea_type: ByteArray?,
+    bytea_notnull_type: ByteArray,
+    pg_bytea_type: ByteArray?,
+    int_array_type: Array<Int?>?,
+    int_array_notnull_type: Array<Int?>,
+    text_array_type: Array<String?>?,
+    text_array_notnull_type: Array<String?>,
+    int2_array_type: Array<Short?>?,
+    int2_array_notnull_type: Array<Short?>,
+    int8_array_type: Array<Long?>?,
+    int8_array_notnull_type: Array<Long?>,
+    float4_array_type: Array<Float?>?,
+    float4_array_notnull_type: Array<Float?>,
+    float8_array_type: Array<Double?>?,
+    float8_array_notnull_type: Array<Double?>,
+    numeric_array_type: Array<BigDecimal?>?,
+    numeric_array_notnull_type: Array<BigDecimal?>,
+    bool_array_type: Array<Boolean?>?,
+    bool_array_notnull_type: Array<Boolean?>,
+    json_array_type: Array<String?>?,
+    json_array_notnull_type: Array<String?>,
+    jsonb_array_type: Array<String?>?,
+    jsonb_array_notnull_type: Array<String?>,
+    bytea_array_type: Array<ByteArray?>?,
+    bytea_array_notnull_type: Array<ByteArray?>,
+    uuid_array_type: Array<UUID?>?,
+    uuid_array_notnull_type: Array<UUID?>,
+    date_array_type: Array<LocalDate?>?,
+    date_array_notnull_type: Array<LocalDate?>,
+    time_array_type: Array<LocalTime?>?,
+    time_array_notnull_type: Array<LocalTime?>,
+    timetz_array_type: Array<OffsetTime?>?,
+    timetz_array_notnull_type: Array<OffsetTime?>,
+    timestamp_array_type: Array<LocalDateTime?>?,
+    timestamp_array_notnull_type: Array<LocalDateTime?>,
+    timestamptz_array_type: Array<Instant?>?,
+    timestamptz_array_notnull_type: Array<Instant?>,
+    oid_array_type: Array<Long?>?,
+    oid_array_notnull_type: Array<Long?>,
+  ) -> T): Many<T> {
     val sql = "SELECT * FROM type WHERE string_type = ? AND text_type = ?"
     val rowReader: ResultSet.() -> T = {
       mapper(
@@ -1531,120 +1453,11 @@ public class PostgresQueries(
         getArray(105).mapElements { getLong(2).takeUnless { wasNull() } },
       )
     }
-    val queryBinder: (PreparedStatement.() -> Unit)? = {
+    return driver.queryMany(sql, rowReader) {
       setString(1, `value`)
       setString(2, `value`)
     }
-    return processor.invoke(sql, rowReader, queryBinder)
   }
-
-  override fun <T : Any> filterByMatchingStrings(`value`: String, mapper: (
-    smallserial_type: Short,
-    serial2_type: Short,
-    pg_serial2_type: Short,
-    serial_type: Int,
-    serial4_type: Int,
-    pg_serial4_type: Int,
-    bigserial_type: Long,
-    serial8_type: Long,
-    pg_serial8_type: Long,
-    smallint_type: Short?,
-    int2_type: Short,
-    pg_int2_type: Short?,
-    integer_type: Int?,
-    int_type: Int?,
-    int4_type: Int,
-    pg_int4_type: Int?,
-    bigint_type: Long?,
-    int8_type: Long,
-    pg_int8_type: Long?,
-    real_type: Float?,
-    float4_type: Float,
-    pg_float4_type: Float?,
-    float_type: Double?,
-    double_type: Double?,
-    float8_type: Double,
-    pg_float8_type: Double?,
-    numeric_type: BigDecimal?,
-    pg_numeric_type: BigDecimal?,
-    bool_type: Boolean?,
-    pg_bool_type: Boolean?,
-    json_type: String?,
-    jsonb_type: String?,
-    blob_type: Blob?,
-    xid_type: String?,
-    xid_notnull_type: String,
-    xid8_type: String?,
-    xid8_notnull_type: String,
-    tid_type: String?,
-    tid_notnull_type: String,
-    cid_type: String?,
-    cid_notnull_type: String,
-    xid_array_type: Array<String?>?,
-    text_type: String?,
-    varchar_type: String?,
-    pg_varchar_type: String?,
-    bpchar_type: String?,
-    pg_bpchar_type: String?,
-    string_type: String,
-    date_type: LocalDate?,
-    date_notnull_type: LocalDate,
-    pg_date_type: LocalDate?,
-    time_type: LocalTime?,
-    time_notnull_type: LocalTime,
-    pg_time_type: LocalTime?,
-    timetz_type: OffsetTime?,
-    timetz_notnull_type: OffsetTime,
-    pg_timetz_type: OffsetTime?,
-    timestamp_type: LocalDateTime?,
-    timestamp_notnull_type: LocalDateTime,
-    pg_timestamp_type: LocalDateTime?,
-    timestamptz_type: Instant?,
-    timestamptz_notnull_type: Instant,
-    pg_timestamptz_type: Instant?,
-    uuid_type: UUID?,
-    uuid_notnull_type: UUID,
-    pg_uuid_type: UUID?,
-    bytea_type: ByteArray?,
-    bytea_notnull_type: ByteArray,
-    pg_bytea_type: ByteArray?,
-    int_array_type: Array<Int?>?,
-    int_array_notnull_type: Array<Int?>,
-    text_array_type: Array<String?>?,
-    text_array_notnull_type: Array<String?>,
-    int2_array_type: Array<Short?>?,
-    int2_array_notnull_type: Array<Short?>,
-    int8_array_type: Array<Long?>?,
-    int8_array_notnull_type: Array<Long?>,
-    float4_array_type: Array<Float?>?,
-    float4_array_notnull_type: Array<Float?>,
-    float8_array_type: Array<Double?>?,
-    float8_array_notnull_type: Array<Double?>,
-    numeric_array_type: Array<BigDecimal?>?,
-    numeric_array_notnull_type: Array<BigDecimal?>,
-    bool_array_type: Array<Boolean?>?,
-    bool_array_notnull_type: Array<Boolean?>,
-    json_array_type: Array<String?>?,
-    json_array_notnull_type: Array<String?>,
-    jsonb_array_type: Array<String?>?,
-    jsonb_array_notnull_type: Array<String?>,
-    bytea_array_type: Array<ByteArray?>?,
-    bytea_array_notnull_type: Array<ByteArray?>,
-    uuid_array_type: Array<UUID?>?,
-    uuid_array_notnull_type: Array<UUID?>,
-    date_array_type: Array<LocalDate?>?,
-    date_array_notnull_type: Array<LocalDate?>,
-    time_array_type: Array<LocalTime?>?,
-    time_array_notnull_type: Array<LocalTime?>,
-    timetz_array_type: Array<OffsetTime?>?,
-    timetz_array_notnull_type: Array<OffsetTime?>,
-    timestamp_array_type: Array<LocalDateTime?>?,
-    timestamp_array_notnull_type: Array<LocalDateTime?>,
-    timestamptz_array_type: Array<Instant?>?,
-    timestamptz_array_notnull_type: Array<Instant?>,
-    oid_array_type: Array<Long?>?,
-    oid_array_notnull_type: Array<Long?>,
-  ) -> T): Many<T> = filterByMatchingStrings(`value`, mapper, driver::queryMany)
 
   @Throws(SQLException::class)
   override fun updateJsonb(jsonb_type: String?, string_type: String): Int {
