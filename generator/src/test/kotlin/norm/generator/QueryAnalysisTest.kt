@@ -9287,6 +9287,16 @@ class QueryAnalysisTest {
     }
 
     @Test
+    fun `an IS NULL qual over an expression containing IS NOT NULL does not narrow a`() {
+      val query = analyzeWithSchema(
+        "CREATE TABLE t (id BIGINT PRIMARY KEY, a INT, b INT)",
+        "SELECT a FROM t WHERE (a + (b IS NOT NULL)::int) IS NULL",
+      )
+      assertThat(query.columns).hasSize(1)
+      assertThat(query.columns[0].notNull).isFalse()
+    }
+
+    @Test
     fun `WHERE with strict equality operator narrows`() {
       val query = analyzeWithSchema(schema, "SELECT a FROM t WHERE a = 'x'")
       assertThat(query.columns).hasSize(1)

@@ -194,6 +194,14 @@ internal class PgNodeTreeScanner {
       else -> null
     }
 
+  /** @return [fieldName]'s integer value (see [fieldAtDepthOne]), or `null` if the value is anything else. */
+  internal fun intAtDepthOne(text: String, fieldName: String): Int? =
+    (fieldAtDepthOne(text, fieldName) as? FieldValue.Token)?.text?.toIntOrNull()
+
+  /** @return [fieldName]'s token with backslash-escaping removed (see [fieldAtDepthOne]), or `null` if absent. */
+  internal fun stringAtDepthOne(text: String, fieldName: String): String? =
+    (fieldAtDepthOne(text, fieldName) as? FieldValue.Token)?.text?.let(::unescapeToken)
+
   /**
    * Extracts an integer field value from a node block.
    *

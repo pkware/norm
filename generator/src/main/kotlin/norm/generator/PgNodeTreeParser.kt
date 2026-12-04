@@ -167,9 +167,9 @@ internal class PgNodeTreeParser {
    * kind, not just the ones [baseRelations], [subqueryBlocks], and [cteReferences] each derive
    * individually.
    *
-   * None of the fields read here need [PgNodeTreeScanner.findMarkerAtDepthOne]'s depth-one-awareness:
-   * a `JOINEXPR` range-table entry's own fields (`:jointype`, `:joinaliasvars`, etc.) contain no
-   * nested `QUERY` block that could shadow them (`:joinaliasvars`'s entries are scalar expressions,
+   * A preceding `:alias` can hold a value spelled `:ctename`, so `:ctename` is read at depth one. The other
+   * fields need no depth-one scoping: a `JOINEXPR` range-table entry's own fields (`:jointype`, `:joinaliasvars`, etc.)
+   * contain no nested `QUERY` block that could shadow them (`:joinaliasvars`'s entries are scalar expressions,
    * never a whole query), and a `CTE` range-table entry (`rtekind 6`) carries only the CTE's name and
    * scope metadata, not its body — the body lives in `:cteList`, parsed separately by [parseCteList].
    *
@@ -197,7 +197,7 @@ internal class PgNodeTreeParser {
           }
           2 -> RangeTableEntry.Join(joinAliasVars = expressionParser.parseArgList(rangeTableEntry, ":joinaliasvars"))
           6 -> {
-            val cteName = scanner.extractStringField(rangeTableEntry, ":ctename") ?: return@forEachIndexed
+            val cteName = scanner.stringAtDepthOne(rangeTableEntry, ":ctename") ?: return@forEachIndexed
             val ctelevelsup = scanner.extractIntField(rangeTableEntry, ":ctelevelsup") ?: 0
             val selfReference = scanner.extractBoolField(rangeTableEntry, ":self_reference") ?: false
             RangeTableEntry.Cte(NodeTreeCteReference(cteName, ctelevelsup, selfReference))
