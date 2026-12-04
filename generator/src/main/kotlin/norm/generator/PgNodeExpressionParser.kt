@@ -235,7 +235,7 @@ internal class PgNodeExpressionParser(private val scanner: PgNodeTreeScanner) {
   private fun parseNullTest(text: String): PgNodeExpression.NullTest {
     val argument = scanner.blockAtDepthOne(text, ":arg") ?: error("Missing :arg in NULLTEST node")
     // Unknown defaults to the form that proves nothing.
-    val nullTestType = scanner.extractIntField(text, ":nulltesttype") ?: PgNodeExpression.NULL_TEST_IS_NULL
+    val nullTestType = scanner.intAtDepthOne(text, ":nulltesttype") ?: PgNodeExpression.NULL_TEST_IS_NULL
     return PgNodeExpression.NullTest(argument = parseExpression(argument), nullTestType = nullTestType)
   }
 
@@ -263,7 +263,7 @@ internal class PgNodeExpressionParser(private val scanner: PgNodeTreeScanner) {
 
   private fun parseFieldSelect(text: String): PgNodeExpression.FieldSelect {
     val argument = scanner.blockAtDepthOne(text, ":arg") ?: error("Missing :arg in FIELDSELECT node")
-    val fieldNumber = scanner.extractIntField(text, ":fieldnum") ?: error("Missing :fieldnum in FIELDSELECT node")
+    val fieldNumber = scanner.intAtDepthOne(text, ":fieldnum") ?: error("Missing :fieldnum in FIELDSELECT node")
     return PgNodeExpression.FieldSelect(argument = parseExpression(argument), fieldNumber = fieldNumber)
   }
 
