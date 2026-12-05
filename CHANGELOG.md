@@ -1,5 +1,50 @@
 # Changelog
 
+## [0.8.0](https://github.com/pkware/norm/compare/v0.7.0...v0.8.0) (2026-12-05)
+
+
+### ⚠ BREAKING CHANGES
+
+* The Norm Gradle plugin no longer creates the `norm` configuration. Remove any references to it from build scripts.
+* main generated sources move from build/generated/norm/ to build/generated/norm/<Name>/, where <Name> is the database name.
+* norm.ManyProcessor is removed. Regenerate code produced by earlier Norm versions.
+* when Norm manages transactions (no framework, or MICRONAUT), the generated PostgresQueries constructor requires a norm.TransactionalConnectionProvider instead of any norm.ConnectionProvider. With MICRONAUT, a user bean declared only as ConnectionProvider disables NormConnectionProviderFactory and leaves PostgresQueries without a TransactionalConnectionProvider bean at startup. norm.RealTransactable and the norm.ConnectionProvider(DataSource) factory are removed; use TransactionalConnectionProvider(dataSource).
+
+### Features
+
+* generate test-only queries into a test source set ([c31d0dd](https://github.com/pkware/norm/commit/c31d0dde9d6d9b8481efd167babae51c7703ae0e)), closes [#537](https://github.com/pkware/norm/issues/537)
+
+
+### Bug Fixes
+
+* always close the outermost transaction's connection and keep the body's exception ([609f12e](https://github.com/pkware/norm/commit/609f12e0fc28b237b56177cc8c2c2b46ed7da822)), closes [#423](https://github.com/pkware/norm/issues/423)
+* **deps:** update dependency com.diffplug.spotless:spotless-plugin-gradle to v8.12.0 ([0138b12](https://github.com/pkware/norm/commit/0138b12e8a44e41d610ce8f7934b07b35308a6af))
+* **deps:** update dependency gradle-plugin to v2.5.0 ([043e244](https://github.com/pkware/norm/commit/043e244b0ae83de42ed6e1bc4e2b570d4f9247a4))
+* **deps:** update dependency org.commonmark:commonmark to v0.33.0 ([d639010](https://github.com/pkware/norm/commit/d6390109b747b8353012f02430bc6fd6b8dc795a))
+* **deps:** update dependency org.mockito:mockito-junit-jupiter to v5.25.0 ([7d30e2f](https://github.com/pkware/norm/commit/7d30e2fec26ce781d864fd2dff5eb27d96167e2c))
+* **deps:** update dependency org.postgresql:postgresql to v42.7.15 ([173b655](https://github.com/pkware/norm/commit/173b65521edbefb44cb847a823602e4079f6829b))
+* **deps:** update dependency org.springframework.boot:spring-boot-dependencies to v4.2.0 ([053820d](https://github.com/pkware/norm/commit/053820db2695676e51d454860eda5f8d3a26af1e))
+* **deps:** update micronaut to v5.2.24 ([f6a8cc6](https://github.com/pkware/norm/commit/f6a8cc618109b65648e03e822ea42b6ea85272c9))
+* **deps:** update micronaut to v5.2.25 ([f911f13](https://github.com/pkware/norm/commit/f911f13d74cd2f8812162c70d34aba5254dbd2ae))
+* **deps:** update micronaut to v5.2.26 ([59fb200](https://github.com/pkware/norm/commit/59fb2007a82b34a3fd3ccec3e2988daa012409a9))
+* **deps:** update micronaut to v5.2.27 ([3b420f8](https://github.com/pkware/norm/commit/3b420f8b51e2c5f7bc8b71a49da26de00fce8a11))
+* **deps:** update micronaut to v5.3.0 ([eaee07c](https://github.com/pkware/norm/commit/eaee07ce9e5c32b519da2804c83014cfaa2b8286))
+* fail when a generated enum and domain adapter share a property name ([79aa205](https://github.com/pkware/norm/commit/79aa2054ce300fb09160f5f04ee533a50d009fd2)), closes [#421](https://github.com/pkware/norm/issues/421)
+* give each database task its own output directory ([9f79389](https://github.com/pkware/norm/commit/9f793895a86eab2e760058ffb9080fd5bbfb408d))
+* keep a query file's header comment out of the first query's KDoc ([832a768](https://github.com/pkware/norm/commit/832a768e552ce0eefcafb3cd26261f484f90eb47)), closes [#540](https://github.com/pkware/norm/issues/540)
+* make a named parameter nullable when any occurrence is null-tested ([2e6b138](https://github.com/pkware/norm/commit/2e6b13840d0dd91cc63864bfd9b1fb7ed29b0713)), closes [#450](https://github.com/pkware/norm/issues/450)
+* read NULLTEST, FIELDSELECT and CTE range-table fields from their own node ([22ceb0b](https://github.com/pkware/norm/commit/22ceb0bba036b1ed6394754cc1990ca0d152b362)), closes [#454](https://github.com/pkware/norm/issues/454)
+* resolve CALL procedures through PostgreSQL instead of a by-name pg_proc guess ([cff2653](https://github.com/pkware/norm/commit/cff2653c138c5ad64494dc544fa47c7684106497)), closes [#422](https://github.com/pkware/norm/issues/422)
+* run libpg_query wasm calls on a thread with a fixed stack size ([f6f3461](https://github.com/pkware/norm/commit/f6f346139b677cba64315a88abf004d02cb44b71))
+* stop catalog loaders colliding on dotted names and interpolating identifiers ([ac44829](https://github.com/pkware/norm/commit/ac4482905ba50b905b9db3cc0d8c300d8252ae3d))
+
+
+### Code Refactoring
+
+* delete ManyProcessor and the per-query :many helper ([e1ce5ba](https://github.com/pkware/norm/commit/e1ce5ba56409b437751e1102f342aa7cd005cc59))
+* remove Gradle plugin and buildSrc leftovers ([dac0b0b](https://github.com/pkware/norm/commit/dac0b0b03540caa7aba133078948801101600cb9)), closes [#439](https://github.com/pkware/norm/issues/439)
+* require TransactionalConnectionProvider in generated code ([79c8bba](https://github.com/pkware/norm/commit/79c8bbaca79b38b0b0b175ae717153e1a9511c6e))
+
 ## [0.7.0](https://github.com/pkware/norm/compare/v0.6.0...v0.7.0) (2026-11-12)
 
 
