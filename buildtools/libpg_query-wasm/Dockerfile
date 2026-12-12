@@ -1,5 +1,5 @@
 # wasi-sdk-34, linux/amd64 manifest.
-FROM ghcr.io/webassembly/wasi-sdk@sha256:9515a0625f6ac6002aa2c285fd718cba0575b507bfaa3687ba41fea822a2bfa5 AS build
+FROM ghcr.io/webassembly/wasi-sdk@sha256:2165dc2bd1b000d7dedd8b908ae929fb14227455ef637c070037bdf51c81804f AS build
 
 ARG LIBPG_QUERY_VERSION=18.1.0
 ARG LIBPG_QUERY_COMMIT=c1546e7e97edc93fe8474d7a59881e91fbf48cfc
