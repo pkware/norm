@@ -10,6 +10,13 @@
       "matchDatasources": ["java-version"],
       "matchUpdateTypes": ["minor", "patch"],
       "enabled": false
+    },
+    {
+      // A bump needs a rebuilt module, see buildtools/libpg_query-wasm/README.md.
+      // Release tags are `wasi-sdk-N`. The regex skips `latest`, `main`, `sha-*` and the `-threads` variants.
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["ghcr.io/webassembly/wasi-sdk"],
+      "versioning": "regex:^wasi-sdk-(?<major>\\d+)$"
     }
   ],
   "customManagers": [
