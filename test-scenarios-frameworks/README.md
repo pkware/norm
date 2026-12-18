@@ -27,3 +27,9 @@ DI annotations:
 - **Auto-generated domain adapters**: `email_address` and `positive_integer` domains → `@JvmInline value class` + adapter with DI annotations
 - **User-configured type mapping**: `jsonb` → `com.example.JsonData` via `com.example.JsonDataAdapter` (no default in constructor — DI must provide the bean)
 - **Nullable adapted columns**: `person.age` (nullable domain) and `person.bio` (nullable user-configured jsonb)
+
+### named_data_source
+
+A database bound to the data source named `lake` through `dataSourceName`. Its `mood` enum shares its name with
+`comprehensive`'s, so both databases generate a `MoodAdapter`. The `e2e-tests-*-named-data-source` modules compile it
+next to `comprehensive` for each framework and run both against separate data sources.

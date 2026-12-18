@@ -157,6 +157,7 @@ internal abstract class NormGenerateTask @Inject constructor(@get:Nested val dat
     database.frameworks.get(),
     analyzer.fetchReservedWords(),
     database.typeMappings.get(),
+    database.dataSourceName.orNull,
   )
 
   private fun applySchemas(connection: Connection) {
