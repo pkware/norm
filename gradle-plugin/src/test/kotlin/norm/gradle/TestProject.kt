@@ -51,6 +51,7 @@ class TestProject(private val projectDir: Path, private val scenarioDirectory: P
    * Reads optional `norm.properties` from the scenario directory for per-scenario configuration.
    * Supported properties:
    * - `generateCrud=true` — enables CRUD method generation.
+   * - `dataSourceName=<name>` — sets the database's `dataSourceName`.
    * - `typeMapping.type.<postgresType>=<kotlinType>:<adapterType>` — type-level override.
    * - `typeMapping.column.<table>.<column>=<kotlinType>:<adapterType>` — column-level override.
    *
@@ -83,6 +84,8 @@ class TestProject(private val projectDir: Path, private val scenarioDirectory: P
 
     val typeMappingsBlock = buildTypeMappingsBlock(scenarioProperties)
 
+    val dataSourceNameBlock = scenarioProperties.getProperty("dataSourceName")?.let { "dataSourceName = \"$it\"" } ?: ""
+
     val testQueriesFile = scenarioDirectory.resolve("test-queries.sql")
     val hasTestQueries = testQueriesFile.exists()
     val testQueriesBlock = if (hasTestQueries) {
@@ -107,6 +110,7 @@ class TestProject(private val projectDir: Path, private val scenarioDirectory: P
             queries.addAll("${scenarioDirectory.resolve("queries.sql").normalize().toAbsolutePath()}")
             $frameworksConfigBlock
             $generateCrudBlock
+            $dataSourceNameBlock
             $typeMappingsBlock
             $testQueriesBlock
           }

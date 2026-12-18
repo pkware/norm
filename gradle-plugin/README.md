@@ -105,6 +105,44 @@ norm {
   - **Override escape hatch (Micronaut):** Generated beans use `@Requires(missingBeans = [...])`, so providing your own `Queries` or `ConnectionProvider` bean disables the generated one.
   - When empty, no DI wiring is generated.
 
+**Property: `dataSourceName`**
+- **Type:** `Property<String>`
+- **Default:** absent (the generated beans use the unqualified `DataSource`)
+- **Requires:** exactly one entry in `frameworks`. Generation fails otherwise.
+- **Effect:** Binds the database to a named data source, so it can share an application with a database on the
+  default data source. `PostgresQueries` and the source set queries, such as `PostgresTestQueries`, inject a connection
+  provider bound to that data source:
+  - `Framework.MICRONAUT`: `NormConnectionProviderFactory` injects `@Named("lake") DataSource` and provides a
+    `@Named("lake")` `TransactionalConnectionProvider`. The provider is `@Secondary`.
+  - `Framework.MICRONAUT_DATA`: `MicronautConnectionProvider` uses the `@Named("lake")` `ConnectionOperations` and
+    `SynchronousConnectionManager` that Micronaut Data creates for `datasources.lake`. Run the database's transactions
+    with the `@Named("lake")` `TransactionOperations`.
+  - `Framework.SPRING_DATA`: `SpringConnectionProvider` injects the `DataSource` qualified as `lake`, and is
+    `@Fallback`. Every generated component is named after its fully qualified class name, since the default names of
+    the two databases' components would clash. The default database's `DataSource` must be `@Primary`. Run the
+    database's transactions with a transaction manager over its `DataSource`.
+  - Neither Micronaut provider is registered as `ConnectionProvider`. The default database's provider is
+    `@Requires(missingBeans = [ConnectionProvider::class])`, so a named one registered under that type would disable
+    it.
+
+```kotlin
+norm {
+  databases {
+    register("main") {
+      packageName = "com.example.main"
+      frameworks.add(Framework.MICRONAUT)
+      // ...
+    }
+    register("lake") {
+      packageName = "com.example.lake"
+      frameworks.add(Framework.MICRONAUT)
+      dataSourceName = "lake"
+      // ...
+    }
+  }
+}
+```
+
 **Property: `generateCrud`**
 - **Type:** `Property<Boolean>`
 - **Default:** `true`

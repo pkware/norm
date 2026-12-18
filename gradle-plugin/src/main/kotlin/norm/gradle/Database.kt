@@ -11,6 +11,7 @@ import org.gradle.api.provider.Property
 import org.gradle.api.provider.SetProperty
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.Optional
 import javax.inject.Inject
 
 /**
@@ -91,6 +92,21 @@ public abstract class Database(private val name: String) : Named {
    */
   @get:Input
   public abstract val frameworks: SetProperty<Framework>
+
+  /**
+   * Name of the data source that this database's generated beans bind to, such as `lake` for Micronaut's
+   * `datasources.lake` or for a Spring `DataSource` bean qualified as `lake`.
+   *
+   * Requires [frameworks] to hold exactly one framework. The generated connection provider then uses that data source,
+   * and the generated `PostgresQueries` and source set queries inject that provider. Unqualified injection keeps
+   * resolving to the provider of a database without a name, so both databases run in one application. Spring
+   * components are named after their fully qualified class names to keep the bean names of the two databases apart.
+   *
+   * When absent (the default), the generated beans use the unqualified `DataSource`.
+   */
+  @get:Input
+  @get:Optional
+  public abstract val dataSourceName: Property<String>
 
   /**
    * Whether to generate CRUD methods (insert, find, exists, count, delete) for each table.

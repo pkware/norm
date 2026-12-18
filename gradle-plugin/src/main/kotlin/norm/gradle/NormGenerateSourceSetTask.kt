@@ -46,5 +46,6 @@ internal abstract class NormGenerateSourceSetTask @Inject constructor(
       database.frameworks.get(),
       analyzer.fetchReservedWords(),
       database.typeMappings.get(),
+      database.dataSourceName.orNull,
     )
 }

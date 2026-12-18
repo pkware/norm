@@ -164,6 +164,7 @@ class GenerateCodeTest {
       // comparison would silently accept text SourceReferenceLiveVerificationTest would reject.
       analyzer.fetchReservedWords(),
       typeMappings,
+      scenarioProperties.getProperty("dataSourceName"),
     )
     val createdFiles = result.associate { spec ->
       Pair(spec.name, spec.contents)
