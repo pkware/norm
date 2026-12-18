@@ -1,7 +1,7 @@
 # libpg_query WASI build
 
 Builds `generator/src/main/wasm/libpg_query.wasm` and `libpg_query_location_fields.txt` from the libpg_query
-release named by `LIBPG_QUERY_VERSION` in the `Dockerfile`, with wasi-sdk 34 and binaryen 125. The build fails when the
+release named by `LIBPG_QUERY_VERSION` in the `Dockerfile`, with wasi-sdk 35 and binaryen 125. The build fails when the
 tag does not point at `LIBPG_QUERY_COMMIT`.
 
 ```sh
