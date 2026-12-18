@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.9.0](https://github.com/pkware/norm/compare/v0.8.0...v0.9.0) (2026-12-18)
+
+
+### Features
+
+* bind a Norm database to a named data source ([0793b6f](https://github.com/pkware/norm/commit/0793b6f0a7d27e3111f3ce4227be0f395eeb53a8)), refs [#576](https://github.com/pkware/norm/issues/576)
+
+
+### Bug Fixes
+
+* **deps:** update dependency com.squareup:kotlinpoet to v2.5.0 ([17dbba2](https://github.com/pkware/norm/commit/17dbba2be6ce6e27de85edaa8cb05f3f801f0c1e))
+
 ## [0.8.0](https://github.com/pkware/norm/compare/v0.7.0...v0.8.0) (2026-12-05)
 
 
